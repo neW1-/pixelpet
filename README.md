@@ -117,9 +117,11 @@ The bottom of the marquee shows usage for the active agent under `show_cost = tr
 - `opencode_cli` shows a dollar `cost` (e.g. `0.42` → `0` / `42`).
 - `codex_desktop` shows raw token count from the Codex `threads.tokens_used`
   column (e.g. `37,394` → `37` / `K`).
-- `vscode_copilot` has no usage data and draws nothing.
+- `vscode_copilot` shows the total prompt + completion tokens summed from the
+  session request records (`chatSessions` / `emptyWindowChatSessions`), e.g.
+  `21,179` → `21` / `K`.
 
-Both values are folded into the rendered GIF cache key, so a new cost or token
+Overlay values are folded into the rendered GIF cache key, so a new cost or token
 count re-renders instead of replaying a stale GIF.
 
 ## Cost / Usage Display
@@ -130,6 +132,7 @@ A 2-line slot below the badge (x=0, y1=10, y2=16) shows per-session usage:
 |---------|--------|--------|---------|
 | OpenCode | Dollars | Cents | `12` / `34` ($12.34) |
 | Codex | Mantissa | Unit | `1.5` / `M` (1.5M tokens) |
+| VS Code Copilot | Mantissa | Unit | `21` / `K` (21K tokens) |
 
 Token abbreviation:
 

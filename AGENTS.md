@@ -18,6 +18,7 @@
 - TOML strings must be quoted (`backend = "opencode_cli"`); unquoted values fail parsing.
 - `vscode_copilot` reads three VS Code session sources: `*/GitHub.copilot-chat/transcripts/*.jsonl`, `*/chatSessions/*.jsonl`, and `globalStorage/emptyWindowChatSessions/*.jsonl`; each is parsed differently (`read_jsonl_tail` events vs. `{"kind":N,"k":[...],"v":...}` mutation ops via `read_copilot_session_state`).
 - Codex token usage comes from the `threads.tokens_used` column; codex dollar cost is extracted from rollout events (may be `None`).
+- `vscode_copilot` token usage sums `promptTokens` + `completionTokens` per request from the `chatSessions` / `emptyWindowChatSessions` mutation logs via `session_tokens`; legacy transcripts and `session-store.db` carry no usage. Requires correct `_set_path` replay (int keys into `requests` list).
 
 ## Playback/hot-reload quirks
 - `pixelpet run` hot-reloads config by default; disable with `--no-hot-reload` or `[daemon].hot_reload = false`.

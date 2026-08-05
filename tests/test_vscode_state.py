@@ -431,6 +431,54 @@ class VscodeStateReaderTest(unittest.TestCase):
 
             self.assertEqual(status.status, Status.WORKING)
 
+    def test_mutation_log_replays_token_usage(self) -> None:
+        with fixture() as fx:
+            fx.mutation_log(
+                "mltok",
+                [
+                    {"kind": 0, "v": {"sessionId": "mltok", "requests": []}},
+                    {
+                        "kind": 2,
+                        "k": ["requests"],
+                        "v": [
+                            {
+                                "requestId": "req_1",
+                                "timestamp": NOW_MS - 20_000,
+                                "promptTokens": 20405,
+                                "completionTokens": 300,
+                            },
+                            {
+                                "requestId": "req_2",
+                                "timestamp": NOW_MS - 10_000,
+                                "promptTokens": 21512,
+                                "completionTokens": 383,
+                            },
+                        ],
+                    },
+                ],
+            )
+
+            status = fx.reader().current_status()
+
+            self.assertIsNotNone(status.usage)
+            self.assertEqual(status.usage.value, 20405 + 300 + 21512 + 383)
+            self.assertEqual(status.usage.display_kind, "tokens")
+
+    def test_legacy_transcript_has_no_token_usage(self) -> None:
+        with fixture() as fx:
+            fx.session(
+                "s1",
+                [
+                    user_message(NOW_MS - 60_000),
+                    turn_start(NOW_MS - 60_000),
+                    turn_end(NOW_MS - 30_000),
+                ],
+            )
+
+            status = fx.reader().current_status()
+
+            self.assertIsNone(status.usage)
+
 
 if __name__ == "__main__":
     unittest.main()

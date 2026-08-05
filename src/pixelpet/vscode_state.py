@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .assistant_state import StatusSnapshot
+from .assistant_state import SessionUsage, StatusSnapshot
 from .codex_state import activity_for_command, read_jsonl_tail
 from .config import default_vscode_user_dir
 from .status import Status, status_priority
@@ -26,6 +26,7 @@ class VscodeSession:
     agent_name: str | None = None
     updated_at_ms: int = 0
     events: list[dict[str, Any]] = ()
+    usage: SessionUsage | None = None
 
     def with_events(self, events: list[dict[str, Any]]) -> "VscodeSession":
         return VscodeSession(
@@ -36,6 +37,19 @@ class VscodeSession:
             agent_name=self.agent_name,
             updated_at_ms=self.updated_at_ms,
             events=events,
+            usage=self.usage,
+        )
+
+    def with_usage(self, usage: SessionUsage | None) -> "VscodeSession":
+        return VscodeSession(
+            id=self.id,
+            transcript_path=self.transcript_path,
+            title=self.title,
+            cwd=self.cwd,
+            agent_name=self.agent_name,
+            updated_at_ms=self.updated_at_ms,
+            events=self.events,
+            usage=usage,
         )
 
 
@@ -114,7 +128,9 @@ class VscodeStateReader:
                     cwd=string_or_none(meta.get("cwd")),
                     agent_name=string_or_none(meta.get("agent_name")),
                     updated_at_ms=updated_at_ms,
-                ).with_events(events)
+                )
+                .with_events(events)
+                .with_usage(self._session_usage(path))
             )
             if len(sessions) >= limit:
                 break
@@ -131,6 +147,14 @@ class VscodeStateReader:
         if _is_transcript_path(path):
             return read_jsonl_tail(path)
         return snapshot_events(read_copilot_session_state(path))
+
+    def _session_usage(self, path: Path) -> SessionUsage | None:
+        if _is_transcript_path(path):
+            return None
+        tokens = session_tokens(read_copilot_session_state(path))
+        if tokens is None:
+            return None
+        return SessionUsage(value=tokens, display_kind="tokens")
 
 
 def summarize_session(
@@ -151,6 +175,7 @@ def summarize_session(
             title,
             open_tool["timestamp_at_ms"],
             activity_for_tool(open_tool["tool_name"], open_tool["arguments"]),
+            usage=session.usage,
         )
 
     active_at_ms = in_progress_round_ms(session.events)
@@ -164,6 +189,7 @@ def summarize_session(
             title,
             active_at_ms,
             activity,
+            usage=session.usage,
         )
 
     completed_at = latest_turn_end_ms(session.events)
@@ -175,9 +201,18 @@ def summarize_session(
             title,
             completed_at,
             "DONE",
+            usage=session.usage,
         )
 
-    return StatusSnapshot(Status.IDLE, "No active VS Code agent work.", session.id, title, session.updated_at_ms, "IDLE")
+    return StatusSnapshot(
+        Status.IDLE,
+        "No active VS Code agent work.",
+        session.id,
+        title,
+        session.updated_at_ms,
+        "IDLE",
+        usage=session.usage,
+    )
 
 
 def latest_open_tool(events: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -386,20 +421,48 @@ def _set_path(state: dict[str, Any], keys: list[Any], value: Any) -> None:
     if not keys:
         return
     node = state
-    for key in keys[:-1]:
-        if isinstance(key, str):
+    for index, key in enumerate(keys[:-1]):
+        next_key = keys[index + 1]
+        if isinstance(key, int):
+            if isinstance(node, list):
+                while len(node) <= key:
+                    node.append({})
+                node = node[key]
+            elif isinstance(node, dict):
+                child = node.get(str(key))
+                if not isinstance(child, dict | list):
+                    child = {}
+                    node[str(key)] = child
+                node = child
+            else:
+                return
+        elif isinstance(key, str) and isinstance(node, dict):
             child = node.get(key)
-            if not isinstance(child, dict):
+            if isinstance(next_key, int):
+                if not isinstance(child, list):
+                    child = []
+                    node[key] = child
+            elif not isinstance(child, dict):
                 child = {}
                 node[key] = child
             node = child
-        elif isinstance(key, int) and isinstance(node, list):
-            while len(node) <= key:
-                node.append({})
-            node = node[key]
         else:
             return
     node[keys[-1]] = value
+
+
+def session_tokens(state: dict[str, Any]) -> int | None:
+    total = 0
+    found = False
+    for request in _as_list(state.get("requests")):
+        if not isinstance(request, dict):
+            continue
+        prompt = request.get("promptTokens")
+        completion = request.get("completionTokens")
+        if isinstance(prompt, int) and isinstance(completion, int):
+            total += prompt + completion
+            found = True
+    return total if found else None
 
 
 def snapshot_events(state: dict[str, Any]) -> list[dict[str, Any]]:

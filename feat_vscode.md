@@ -106,3 +106,12 @@ user_dir = "/Users/martin/Library/Application Support/Code"
 PYTHONPATH=src python -m unittest discover -s tests
 PYTHONPATH=src python -m pixelpet.cli status --assistant-backend vscode_copilot --dry-run
 ```
+
+## Token usage overlay
+
+The marquee overlay now shows summed `promptTokens` + `completionTokens` per
+session (Option B), read from `chatSessions` / `emptyWindowChatSessions`
+mutation logs via `session_tokens`. This required fixing `_set_path` so int
+keys replay into the `requests` list (previously the list was destroyed,
+yielding `{}`). Legacy transcripts and `session-store.db` carry no usage, so
+those sessions show no overlay.
