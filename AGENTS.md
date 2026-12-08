@@ -27,6 +27,6 @@
 - `replay_gifs` only impacts GIF playback: unchanged GIFs can be resent after their own duration.
 
 ## Scripts and assets
-- `scripts/start_pixelpet.sh` expects `.venv/bin/pixelpet` (editable install), not `PYTHONPATH` execution.
+- Startup scripts use the editable install in `.venv`. See [Quick Start](README.md#quick-start) to rebuild it after a Python upgrade.
 - Start/stop scripts own PID/log lifecycle under `.pixelpet/` and clear stale PID files.
 - Built-in asset generation rewrites `assets/pets/dino/gifs` and `assets/pets/hal/gifs` via `scripts/generate_builtin_dino.py` and `scripts/generate_builtin_hal.py`.

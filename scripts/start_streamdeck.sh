@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENV_PYTHON="$ROOT_DIR/.venv/bin/python"
+source "$ROOT_DIR/scripts/check_venv.sh"
 BLUETOOTH_USAGE="PixelPet uses Bluetooth to connect to the iPixel display."
 
 resolve_path() {
@@ -63,10 +63,7 @@ patch_bluetooth_usage() {
   /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string $BLUETOOTH_USAGE" "$plist"
 }
 
-if [[ ! -x "$VENV_PYTHON" ]]; then
-  echo "Missing $VENV_PYTHON. Run setup first: python3 -m venv .venv && pip install -e '.[dev,voice,pixel-display]'"
-  exit 1
-fi
+check_pixelpet_venv
 
 PYTHON_EXE="$(resolve_path "$VENV_PYTHON")"
 if ! PY_APP="$(find_python_app "$PYTHON_EXE")"; then
@@ -81,7 +78,9 @@ FRAMEWORK_RESOURCES_PLIST="$(dirname "$PY_APP")/Info.plist"
 patch_bluetooth_usage "$PLIST"
 patch_bluetooth_usage "$FRAMEWORK_RESOURCES_PLIST"
 
-echo "Re-signing $PY_APP..."
-codesign --force --deep --sign - "$PY_APP"
+if ! codesign --verify --deep "$PY_APP" 2>/dev/null; then
+  echo "Re-signing $PY_APP..."
+  codesign --force --deep --sign - "$PY_APP"
+fi
 
 exec "$ROOT_DIR/scripts/start_pixelpet.sh"

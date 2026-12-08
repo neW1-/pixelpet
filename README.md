@@ -73,6 +73,18 @@ scripts/stop_pixelpet.sh
 exits during startup, the script removes the stale PID file and prints the log
 output from that failed launch.
 
+On macOS, `start_pixelpet.command` also prepares the Python app's Bluetooth
+permission metadata. It uses the project's `.venv`, which should be created
+with a framework build of Python.
+
+If a Python upgrade removes the interpreter used by `.venv`, rebuild it from
+the project directory with an installed Python 3.11 or newer:
+
+```bash
+python3 -m venv --clear .venv
+.venv/bin/python -m pip install -e .
+```
+
 The daemon hot-reloads `config.toml` by default while `pixelpet run` is active.
 Use `hot_reload = false` under `[daemon]` or pass `--no-hot-reload` to disable it.
 The recommended playback mode is `playback = "gif"`. PixelPet keeps marquee

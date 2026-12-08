@@ -8,13 +8,6 @@ LOG_FILE="${PIXELPET_LOG_FILE:-"$RUN_DIR/pixelpet.log"}"
 STARTUP_WAIT_SECONDS="${PIXELPET_STARTUP_WAIT_SECONDS:-2}"
 
 CONFIG_FILE="${PIXELPET_CONFIG:-"$ROOT_DIR/config.toml"}"
-PIXELPET_BIN="${PIXELPET_BIN:-"$ROOT_DIR/.venv/bin/pixelpet"}"
-
-if [[ ! -x "$PIXELPET_BIN" ]]; then
-  echo "pixelpet binary not found: $PIXELPET_BIN" >&2
-  echo "Create the local venv first: python3 -m venv .venv && .venv/bin/python -m pip install -e ." >&2
-  exit 1
-fi
 
 mkdir -p "$RUN_DIR"
 
@@ -29,7 +22,18 @@ fi
 
 cd "$ROOT_DIR"
 
-CMD=("$PIXELPET_BIN" run --config "$CONFIG_FILE")
+if [[ -n "${PIXELPET_BIN:-}" ]]; then
+  if [[ ! -x "$PIXELPET_BIN" ]]; then
+    echo "pixelpet binary not found: $PIXELPET_BIN" >&2
+    exit 1
+  fi
+  CMD=("$PIXELPET_BIN")
+else
+  source "$ROOT_DIR/scripts/check_venv.sh"
+  check_pixelpet_venv
+  CMD=("$VENV_PYTHON" -m pixelpet.cli)
+fi
+CMD+=(run --config "$CONFIG_FILE")
 
 if [[ -n "${PIXELPET_ADDRESS:-}" ]]; then
   CMD+=(--address "$PIXELPET_ADDRESS")
