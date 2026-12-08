@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from .assistant_state import SessionUsage, StatusSnapshot
+from .codex_approvals import ApprovalEvent, CodexApprovalReader
 from .config import default_codex_home
 from .status import Status, status_priority
 
@@ -59,16 +61,21 @@ class CodexStateReader:
         done_timeout_seconds: float = 300.0,
         active_window_seconds: float = 300.0,
         now_ms: Callable[[], int] | None = None,
+        desktop_logs_dir: Path | None = None,
     ) -> None:
         self.codex_home = codex_home or default_codex_home()
         self.state_db_path = state_db_path or self.codex_home / "state_5.sqlite"
         self.done_timeout_ms = int(done_timeout_seconds * 1000)
         self.active_window_ms = int(active_window_seconds * 1000)
         self._now_ms = now_ms or _now_ms
+        self._approval_reader = CodexApprovalReader(
+            desktop_logs_dir or Path.home() / "Library" / "Logs" / "com.openai.codex"
+        )
 
     def current_status(self, limit: int = 12) -> StatusSnapshot:
+        approvals = self._approval_reader.pending()
         try:
-            rows = self._read_rows(max(limit * 2, limit))
+            rows = self._read_rows(max(limit * 2, limit), approvals or ())
         except Exception as exc:
             return StatusSnapshot(
                 Status.FAILED_OFFLINE,
@@ -79,9 +86,22 @@ class CodexStateReader:
 
         now = self._now_ms()
         snapshots: list[StatusSnapshot] = []
-        for row in [row for row in rows if is_desktop_row(row)][:limit]:
+        for row in filter(is_desktop_row, rows):
+            approval = approvals.get(row.id) if approvals else None
+            if len(snapshots) >= limit and approval is None:
+                continue
             events = read_jsonl_tail(row.rollout_path)
-            snapshots.append(summarize_thread(row, events, now, self.done_timeout_ms, self.active_window_ms))
+            snapshot = summarize_thread(
+                row,
+                events,
+                now,
+                self.done_timeout_ms,
+                self.active_window_ms,
+                approval=approval,
+                infer_approval=approvals is None,
+            )
+            if len(snapshots) < limit or snapshot.status == Status.PERMISSION_REQUIRED:
+                snapshots.append(snapshot)
 
         if not snapshots:
             return StatusSnapshot(
@@ -96,7 +116,7 @@ class CodexStateReader:
             backend="codex",
         )
 
-    def _read_rows(self, limit: int) -> list[ThreadRow]:
+    def _read_rows(self, limit: int, approval_ids: Collection[str] = ()) -> list[ThreadRow]:
         db_path = self.state_db_path.expanduser()
         if not db_path.exists():
             raise FileNotFoundError(db_path)
@@ -131,12 +151,20 @@ class CodexStateReader:
                 column if column in available else f"null as {column}"
                 for column in columns
             ]
-            where = "where archived = 0" if "archived" in available else ""
+            unarchived = "archived = 0" if "archived" in available else "1 = 1"
             order_column = "updated_at_ms" if "updated_at_ms" in available else "updated_at"
             order = f"order by {order_column} desc" if order_column in available else ""
-            sql = f"select {', '.join(select_columns)} from threads {where} {order} limit ?"
+            sql = f"select {', '.join(select_columns)} from threads where {unarchived}"
 
-            rows = connection.execute(sql, (max(1, min(100, int(limit))),)).fetchall()
+            rows = connection.execute(
+                f"{sql} {order} limit ?", (max(1, min(100, int(limit))),)
+            ).fetchall()
+            older_approval_ids = set(approval_ids) - {row["id"] for row in rows}
+            if older_approval_ids:
+                placeholders = ", ".join("?" for _ in older_approval_ids)
+                rows.extend(connection.execute(
+                    f"{sql} and id in ({placeholders})", tuple(older_approval_ids)
+                ))
             return [ThreadRow(**dict(row)) for row in rows if row["id"]]
         finally:
             connection.close()
@@ -148,8 +176,12 @@ def summarize_thread(
     now_ms: int,
     done_timeout_ms: int,
     active_window_ms: int,
+    *,
+    approval: ApprovalEvent | None = None,
+    infer_approval: bool = True,
 ) -> StatusSnapshot:
     pending = pending_calls(events)
+    lifecycle = latest_turn_lifecycle(events)
     updated_at_ms = max(row_time_ms(row), latest_event_ms(events))
     title = row.agent_nickname or row.title or row.preview or row.id[:8]
 
@@ -158,11 +190,18 @@ def summarize_thread(
         usage = SessionUsage(value=int(row.tokens_used), display_kind="tokens")
     cost = _extract_codex_cost(events)
 
-    permission = next((call for call in pending if is_permission_call(call)), None)
-    if permission:
+    reason = None
+    if approval and lifecycle.terminal is None and approval.timestamp_ms >= (lifecycle.started_at_ms or 0):
+        reason = approval.reason
+        updated_at_ms = max(updated_at_ms, approval.timestamp_ms)
+    elif infer_approval:
+        permission = next((call for call in pending if is_permission_call(call)), None)
+        if permission:
+            reason = approval_reason(permission)
+    if reason:
         return StatusSnapshot(
             Status.PERMISSION_REQUIRED,
-            approval_reason(permission),
+            reason,
             row.id,
             title,
             updated_at_ms,
@@ -184,7 +223,6 @@ def summarize_thread(
             usage=usage,
         )
 
-    lifecycle = latest_turn_lifecycle(events)
     if lifecycle.terminal == "aborted":
         return StatusSnapshot(
             Status.FAILED_OFFLINE,
@@ -277,10 +315,13 @@ def parse_event(line: str) -> dict[str, Any] | None:
 def pending_calls(events: list[dict[str, Any]]) -> list[PendingCall]:
     calls: dict[str, PendingCall] = {}
     for event in events:
-        if event.get("type") != "response_item":
-            continue
+        event_type = event.get("type")
         payload = as_dict(event.get("payload"))
         payload_type = payload.get("type")
+        if event_type == "event_msg" and payload_type in {"task_started", "task_complete", "turn_aborted"}:
+            calls.clear()
+        if event_type != "response_item":
+            continue
         call_id = string_value(payload.get("call_id"))
         if payload_type == "function_call" and call_id:
             calls[call_id] = PendingCall(
@@ -323,8 +364,6 @@ def input_reason(call: PendingCall) -> str:
 
 
 def activity_for_call(call: PendingCall) -> str:
-    if is_permission_call(call):
-        return "NEEDS APPROVAL"
     if is_input_call(call):
         return "WAITING INPUT"
 

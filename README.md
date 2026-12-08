@@ -212,6 +212,12 @@ passively reads OpenCode state without launching `opencode` or requiring
 `--assistant-backend` (repeatable for multiple backends), `--opencode-db-path`,
 and `--vscode-user-dir` for temporary overrides.
 
+On macOS, PixelPet reads the Codex Desktop approval events under
+`~/Library/Logs/com.openai.codex`. A pending command approval shows the same
+approval animation as OpenCode. The indicator clears when the request is
+answered or the turn ends. When Desktop logs are unavailable, PixelPet infers
+approvals from the Codex rollout as before.
+
 OpenCode status mapping uses the existing PixelPet states:
 
 - pending OpenCode tool approval -> `permission_required`

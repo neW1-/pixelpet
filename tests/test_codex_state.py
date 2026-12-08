@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -14,6 +15,74 @@ NOW_MS = 1_700_000_000_000
 
 
 class CodexStateReaderTest(unittest.TestCase):
+    def test_desktop_approval_beats_recent_work_until_all_requests_are_answered(self) -> None:
+        with fixture() as fx:
+            waiting = fx.rollout(event("event_msg", {"type": "task_started"}, NOW_MS - 700_000))
+            working = fx.rollout(event("event_msg", {"type": "task_started"}, NOW_MS - 5_000))
+            fx.thread("waiting", waiting, updated_at_ms=NOW_MS - 700_000, tokens_used=12_000)
+            fx.thread("working1", working)
+            fx.thread("working2", working)
+            requests = fx.desktop_log(os.getpid())
+            responses = fx.desktop_log(os.getpid() + 1)
+            reader = fx.reader()
+
+            fx.log_approval(requests, "waiting", 42, NOW_MS - 699_000)
+            fx.log_approval(requests, "waiting", 43, NOW_MS - 698_000)
+            status = reader.current_status(limit=1)
+            self.assertEqual(status.status, Status.PERMISSION_REQUIRED)
+            self.assertEqual(status.thread_id, "waiting")
+            self.assertEqual(status.activity, "NEEDS APPROVAL")
+            self.assertEqual(status.usage.value if status.usage else None, 12_000)
+
+            fx.log_answer(responses, 43, "accept", NOW_MS - 2_000)
+            self.assertEqual(reader.current_status(limit=1).status, Status.PERMISSION_REQUIRED)
+
+            fx.log_answer(responses, 42, "decline", NOW_MS - 1_000)
+            status = reader.current_status(limit=1)
+            self.assertEqual(status.status, Status.WORKING)
+            self.assertIn(status.thread_id, {"working1", "working2"})
+
+    def test_desktop_approval_clears_after_interrupt_or_new_turn(self) -> None:
+        with fixture() as fx:
+            started = event("event_msg", {"type": "task_started"}, NOW_MS - 5_000)
+            rollout = fx.rollout(started)
+            fx.thread("t1", rollout)
+            fx.log_approval(fx.desktop_log(os.getpid()), "t1", 42, NOW_MS - 4_000)
+            reader = fx.reader()
+            self.assertEqual(reader.current_status().status, Status.PERMISSION_REQUIRED)
+
+            aborted = event("event_msg", {"type": "turn_aborted"}, NOW_MS - 3_000)
+            with rollout.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(aborted) + "\n")
+            self.assertEqual(reader.current_status().status, Status.FAILED_OFFLINE)
+
+            restarted = event("event_msg", {"type": "task_started"}, NOW_MS - 2_000)
+            with rollout.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(restarted) + "\n")
+            self.assertEqual(reader.current_status().status, Status.WORKING)
+
+    def test_escalated_command_without_desktop_prompt_stays_working(self) -> None:
+        with fixture() as fx:
+            fx.desktop_log(os.getpid()).touch()
+            rollout = fx.rollout(
+                event("event_msg", {"type": "task_started"}, NOW_MS - 5_000),
+                event(
+                    "response_item",
+                    {
+                        "type": "function_call",
+                        "call_id": "call-1",
+                        "name": "exec_command",
+                        "arguments": {"cmd": "pwd", "sandbox_permissions": "require_escalated"},
+                    },
+                    NOW_MS - 3_000,
+                ),
+            )
+            fx.thread("t1", rollout)
+
+            status = fx.reader().current_status()
+            self.assertEqual(status.status, Status.WORKING)
+            self.assertEqual(status.activity, "RUNNING CMD")
+
     def test_permission_required_beats_working(self) -> None:
         with fixture() as fx:
             rollout = fx.rollout(
@@ -307,6 +376,7 @@ class Fixture:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.db = self.root / "state_5.sqlite"
+        self.logs = self.root / "desktop-logs"
         self._setup_db()
 
     def __enter__(self) -> "Fixture":
@@ -391,7 +461,29 @@ class Fixture:
             done_timeout_seconds=done_timeout_seconds,
             active_window_seconds=active_window_seconds,
             now_ms=lambda: NOW_MS,
+            desktop_logs_dir=self.logs,
         )
+
+    def desktop_log(self, pid: int) -> Path:
+        day = self.logs / "2023" / "11" / "14"
+        day.mkdir(parents=True, exist_ok=True)
+        return day / f"codex-desktop-abc-{pid}-t0-i1-221320-0.log"
+
+    def log_approval(self, path: Path, thread_id: str, request_id: int, timestamp_ms: int) -> None:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"{timestamp(timestamp_ms)} info [electron-message-handler] [desktop-notifications]"
+                f" received approval conversationId={thread_id} kind=commandExecution "
+                f"rendererWindowFocused=true requestId={request_id}\n"
+            )
+
+    def log_answer(self, path: Path, request_id: int, decision: str, timestamp_ms: int) -> None:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"{timestamp(timestamp_ms)} info [host-app-server-manager] Sending server response "
+                f"id={request_id} method=item/commandExecution/requestApproval "
+                f"response={json.dumps({'decision': decision})}\n"
+            )
 
 
 def fixture() -> Fixture:
@@ -399,8 +491,11 @@ def fixture() -> Fixture:
 
 
 def event(event_type: str, payload: dict[str, object], timestamp_ms: int) -> dict[str, object]:
-    timestamp = datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
-    return {"timestamp": timestamp, "type": event_type, "payload": payload}
+    return {"timestamp": timestamp(timestamp_ms), "type": event_type, "payload": payload}
+
+
+def timestamp(timestamp_ms: int) -> str:
+    return datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 if __name__ == "__main__":
