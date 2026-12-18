@@ -87,6 +87,57 @@ python3 -m venv --clear .venv
 
 The daemon hot-reloads `config.toml` by default while `pixelpet run` is active.
 Use `hot_reload = false` under `[daemon]` or pass `--no-hot-reload` to disable it.
+
+### Select a display and display mode
+
+Choose a saved Bluetooth device and the screen content in `config.toml`:
+
+```toml
+[display]
+device = "2"
+mode = "rate_limits" # pet | rate_limits
+
+[display.devices]
+"1" = "D30AD339-264E-F3D0-E238-DE968A9DB065" # LED_BLE_1F164BC0
+"2" = "302B68A4-AED5-18B0-39D6-0C817C63D82C" # LED_BLE_F16C3591
+```
+
+Change `device` from `"2"` to `"1"` to move the running daemon to the other
+display. The original `address` setting also works for configs without a
+selected device. To temporarily select a device or mode at startup:
+
+```bash
+pixelpet run --device 1 --mode rate_limits
+pixelpet run --device 2 --mode pet
+```
+
+On macOS, `bash scripts/select_display.sh 1` or `bash scripts/select_display.sh 2`
+selects the device persistently and starts a background daemon if needed.
+Append a theme name (`classic`, `bars`, `minimal`, `dusk`, `jumbo`, `ember`, `battery`, `orbit`, or `hal`) to select a
+layout manually. Manual selection lasts until `bash scripts/select_display.sh auto`.
+Automatic mode follows the Mac's local clock and reads device, brightness and
+theme from `[schedule.day]` and `[schedule.night]`. Keep hot reload enabled
+for transitions and live edits. The upper percentage is the short window,
+the lower one is weekly. Each countdown sits under its percentage.
+The `hal` theme follows Codex Desktop activity. When idle, the animated
+eye shows the short and weekly percentages remaining side by side above it.
+
+The rate-limit mode displays the percentage **remaining** in the Codex hourly
+and weekly quotas, with a color-coded bar for each. The hourly label follows
+the actual window reported by Codex (for example, `5H`). It refreshes when Codex
+records updated account limits in local rollout logs. The row marked `R` under
+each percentage counts down to the next reset, updating every minute (for
+example, `2H05M` or `6D03:05` for days, hours and minutes). Unavailable limits
+and windows whose last reported reset time has passed are displayed as `--%`
+until Codex reports a new value. The countdown shows `NOW` once the reported
+reset time is reached.
+
+To inspect both values without connecting to a display:
+
+```bash
+pixelpet status --mode rate_limits
+```
+
 The recommended playback mode is `playback = "gif"`. PixelPet keeps marquee
 GIFs small with `scroll_step_px` and `max_frames`, because very long GIFs can be
 slow or unreliable on the display. Generated GIFs also end with a few clean

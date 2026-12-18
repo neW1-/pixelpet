@@ -53,6 +53,14 @@ class PixelDisplay:
         await self._client.disconnect()
         self._client = None
 
+    async def blank(self, cache_dir: Path) -> None:
+        from PIL import Image
+
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        path = cache_dir / "blank.png"
+        Image.new("RGB", (32, 32), "black").save(path)
+        await self.show_image(path)
+
     async def show_gif(self, path: Path) -> None:
         if self._client is None:
             await self.connect()

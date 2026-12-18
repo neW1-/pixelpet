@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+from pixelpet.assistant_state import RateLimits, format_reset
+from pixelpet.cli import _config_from_args, build_parser
+from pixelpet.codex_rate_limits import CodexRateLimitReader
+from pixelpet.rate_limit_display import render_rate_limits
+
+
+def rate_event(timestamp: int, short: float, weekly: float, *, limit_id: str = "codex") -> str:
+    return json.dumps({
+        "type": "event_msg",
+        "timestamp": datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
+        "payload": {
+            "type": "token_count",
+            "rate_limits": {
+                "limit_id": limit_id,
+                "primary": {"used_percent": short, "window_minutes": 300, "resets_at": 1500},
+                "secondary": {"used_percent": weekly, "window_minutes": 10080, "resets_at": 2000},
+            },
+        },
+    })
+
+
+class RateLimitsTest(unittest.TestCase):
+    def test_select_latest_account_sample_and_refresh_after_append(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sessions = home / "sessions"
+            sessions.mkdir()
+            older = sessions / "rollout-older.jsonl"
+            newer = sessions / "rollout-newer.jsonl"
+            older.write_text(rate_event(1000, 5, 2) + "\n")
+            newer.write_text(rate_event(1100, 24, 4) + "\n" + "x" * 70000 + "\n" + rate_event(1150, 90, 90, limit_id="other"))
+            os.utime(older, (1300, 1300))
+            os.utime(newer, (1200, 1200))
+            reader = CodexRateLimitReader(home)
+
+            with patch("pixelpet.codex_rate_limits.time.time", return_value=1400):
+                self.assertEqual(reader.current_status().rate_limits, RateLimits("5H", 76, 96, 2, 10))
+                with older.open("a") as handle:
+                    handle.write(rate_event(1350, 35, 10) + "\n")
+                self.assertEqual(reader.current_status().rate_limits, RateLimits("5H", 65, 90, 2, 10))
+
+            with patch("pixelpet.codex_rate_limits.time.time", return_value=1600):
+                self.assertEqual(reader.current_status().rate_limits, RateLimits("5H", None, 90, 0, 7))
+
+    def test_reset_countdown_format(self) -> None:
+        self.assertEqual(format_reset(None), "--")
+        self.assertEqual(format_reset(0), "NOW")
+        self.assertEqual(format_reset(1), "1M")
+        self.assertEqual(format_reset(125), "2H05M")
+        self.assertEqual(format_reset(6 * 1440 + 185), "6D03:05")
+
+    def test_missing_data_and_render_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(CodexRateLimitReader(root).current_status().rate_limits, RateLimits())
+            first = render_rate_limits(RateLimits("5H", 50, 100), root)
+            same = render_rate_limits(RateLimits("5H", 50, 100), root)
+            second = render_rate_limits(RateLimits("5H", 0, 100), root)
+            timed = render_rate_limits(RateLimits("5H", 50, 100, 125, 8825), root)
+            next_minute = render_rate_limits(RateLimits("5H", 50, 100, 124, 8824), root)
+            self.assertEqual(first.key, same.key)
+            self.assertNotEqual(first.key, second.key)
+            self.assertNotEqual(first.key, timed.key)
+            self.assertNotEqual(timed.key, next_minute.key)
+            with Image.open(first.path) as image:
+                self.assertEqual(image.size, (32, 32))
+                frame = image.convert("RGB")
+                self.assertNotEqual(frame.getpixel((15, 13)), frame.getpixel((16, 13)))
+                self.assertEqual(frame.getpixel((31, 29)), frame.getpixel((0, 29)))
+            with Image.open(timed.path) as image:
+                frame = image.convert("RGB")
+                self.assertTrue(any(frame.getpixel((x, 7)) != (0, 0, 0) for x in range(5, 32)))
+                self.assertTrue(any(frame.getpixel((x, 23)) != (0, 0, 0) for x in range(5, 32)))
+
+    def test_select_configured_display_by_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            config.write_text('[display]\nmode = "rate_limits"\ndevice = "2"\n[display.devices]\n"1" = "ONE"\n"2" = "TWO"\n')
+            parser = build_parser()
+            args = parser.parse_args(["run", "--config", str(config)])
+            self.assertEqual(_config_from_args(args).address, "TWO")
+            self.assertEqual(_config_from_args(args).display_mode, "rate_limits")
+            args = parser.parse_args(["run", "--config", str(config), "--device", "1", "--mode", "pet"])
+            self.assertEqual(_config_from_args(args).address, "ONE")
+            self.assertEqual(_config_from_args(args).display_mode, "pet")
+
+
+if __name__ == "__main__":
+    unittest.main()

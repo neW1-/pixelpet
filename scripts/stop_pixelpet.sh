@@ -5,6 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_DIR="${PIXELPET_RUN_DIR:-"$ROOT_DIR/.pixelpet"}"
 PID_FILE="${PIXELPET_PID_FILE:-"$RUN_DIR/pixelpet.pid"}"
 
+if launchctl list com.pixelpet.chatgpt >/dev/null 2>&1; then
+  launchctl remove com.pixelpet.chatgpt
+  echo "PixelPet background job stopped."
+  if [[ ! -f "$PID_FILE" ]]; then
+    exit 0
+  fi
+fi
+
 if [[ ! -f "$PID_FILE" ]]; then
   echo "PixelPet is not running; no pid file at $PID_FILE"
   exit 0
