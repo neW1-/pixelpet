@@ -7,7 +7,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from .assistant_state import StatusReader, StatusSnapshot
+from .assistant_state import RateLimits, StatusReader, StatusSnapshot
+from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
 from .config import DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
 from .led_driver import DryRunDisplay, PixelDisplay
@@ -15,6 +16,7 @@ from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_statu
 from .opencode_state import OpencodeStateReader
 from .pet_pack import PetPack
 from .playback import FrameSequence, gif_frame_sequence
+from .rate_limit_display import render_rate_limits
 from .status import Status, status_priority
 from .vscode_state import VscodeStateReader
 
@@ -49,6 +51,7 @@ class PixelPetDaemon:
     stream_sequence: FrameSequence | None = None
     stream_render_key: str | None = None
     stream_frame_index: int = 0
+    limit_reader: CodexRateLimitReader | None = None
 
     @classmethod
     def from_config(cls, config: RuntimeConfig, pet: PetPack) -> "PixelPetDaemon":
@@ -88,12 +91,21 @@ class PixelPetDaemon:
         if display_changed:
             old_display = self.display
             next_display = display_for_config(config)
-            await old_display.disconnect()
-            try:
+            if config.address != self.config.address and isinstance(old_display, PixelDisplay):
                 await next_display.connect()
-            except Exception:
-                await old_display.connect()
-                raise
+                try:
+                    await old_display.blank(self.config.marquee.cache_dir)
+                    await old_display.disconnect()
+                except Exception:
+                    await next_display.disconnect()
+                    raise
+            else:
+                await old_display.disconnect()
+                try:
+                    await next_display.connect()
+                except Exception:
+                    await old_display.connect()
+                    raise
 
         self.config = config
         self.pet = pet
@@ -110,7 +122,8 @@ class PixelPetDaemon:
     async def tick(self) -> StatusSnapshot:
         snapshot, rendered = self.current_render()
         if self.config.playback == "stream":
-            await self.stream_frame(snapshot, rendered)
+            if not self.static_limits or rendered.key != self.last_render_key:
+                await self.stream_frame(snapshot, rendered)
             return snapshot
 
         now = self.now()
@@ -146,6 +159,8 @@ class PixelPetDaemon:
     def should_send(self, rendered: RenderedGif, now: float) -> bool:
         if rendered.key != self.last_render_key:
             return True
+        if self.static_limits:
+            return False
         if not self.config.replay_gifs:
             return False
         if self.last_sent_at is None:
@@ -168,12 +183,26 @@ class PixelPetDaemon:
         if render_changed:
             print(status_line(snapshot, rendered.path), flush=True)
 
+    @property
+    def static_limits(self) -> bool:
+        return self.config.display_mode == "rate_limits" and self.config.theme != "hal"
+
     def sleep_seconds(self) -> float:
-        if self.config.playback == "stream":
+        if self.config.playback == "stream" and not self.static_limits:
             return max(0.05, self.config.stream_frame_ms / 1000)
         return self.config.poll_seconds
 
     def render(self, snapshot: StatusSnapshot) -> RenderedGif:
+        if self.config.theme == "hal" and self.config.display_mode == "rate_limits":
+            if snapshot.status == Status.IDLE:
+                if self.limit_reader is None or self.limit_reader.codex_home != self.config.codex_home:
+                    self.limit_reader = CodexRateLimitReader(self.config.codex_home)
+                limits = self.limit_reader.current_status().rate_limits
+                return render_rate_limits(limits or RateLimits(), self.config.marquee.cache_dir, "hal")
+        elif self.config.display_mode == "rate_limits":
+            return render_rate_limits(
+                snapshot.rate_limits or RateLimits(), self.config.marquee.cache_dir, self.config.theme
+            )
         marquee_config = effective_marquee_config(self.config.marquee)
         message = marquee_message(
             snapshot,
@@ -195,6 +224,8 @@ class PixelPetDaemon:
 
 
 def status_line(snapshot: StatusSnapshot, gif_path: Path) -> str:
+    if snapshot.rate_limits is not None:
+        return f"rate_limits={snapshot.rate_limits.summary()} gif={gif_path}"
     activity = f" activity={snapshot.activity}" if snapshot.activity else ""
     thread = f" thread={snapshot.thread_id[:8]}" if snapshot.thread_id else ""
     return f"status={snapshot.status.value}{activity}{thread} gif={gif_path}"
@@ -240,6 +271,10 @@ def build_state_reader(backend: str, config: RuntimeConfig) -> StatusReader:
 
 
 def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
+    if config.display_mode == "rate_limits" and config.theme == "hal":
+        return build_state_reader("codex_desktop", config)
+    if config.display_mode == "rate_limits":
+        return CodexRateLimitReader(config.codex_home)
     readers: list[tuple[str, StatusReader]] = [
         (backend, build_state_reader(backend, config))
         for backend in config.assistant_backends
@@ -268,6 +303,8 @@ def display_signature(config: RuntimeConfig) -> tuple[bool, str | None, int | No
 
 def reader_signature(config: RuntimeConfig) -> tuple:
     return (
+        config.theme == "hal",
+        config.display_mode,
         config.assistant_backends,
         config.codex_home,
         config.opencode_db_path,

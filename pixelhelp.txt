@@ -1,0 +1,32 @@
+PixelPet  |  Zsh shortcuts
+
+  pixel1 [theme]   Start or switch to LED 1 (LED_BLE_1F164BC0)
+  pixel2 [theme]   Start or switch to LED 2 (LED_BLE_F16C3591)
+  pixel1 next      Advance to the next theme on LED 1
+  pixel2 next      Advance to the next theme on LED 2
+  pixelauto        Start or resume the local day/night schedule
+  pixelstop        Stop background updates
+  pixelstatus      Show the active LED, theme, brightness and auto/manual mode
+  pixelhelp        Show this guide
+
+Try "pixel1 jumbo" or "pixel2 ember". Omit the theme to reuse the saved
+manual theme. Manual selection stays active until you run pixelauto.
+
+Both LEDs share one theme cycle. After hal, it returns to classic.
+  classic > dusk > minimal > bars > jumbo > ember > battery > orbit > hal
+
+Themes
+  classic   Labels and solid bars       dusk      Warm amber with labels
+  bars      Segmented gauges            minimal   Percentages and timers
+  jumbo     Large digits                ember     Dim red-orange digits
+  battery   Battery meters              orbit     Circular gauges
+  hal       Codex activity and animated eye with idle limits (5H left, WK right)
+
+The top half shows the short window and the bottom half shows the week.
+Each percentage is the quota left. The timer below it counts down to reset.
+
+Default schedule (local time)
+  07:00   LED 1   bars      35% brightness
+  22:00   LED 2   minimal    8% brightness
+
+Edit [schedule.day] and [schedule.night] in ~/Documents/ChatGPT/Pixelpet/config.toml.

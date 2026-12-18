@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 
 ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot")
+THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", "hal")
 
 
 class ConfigError(ValueError):
@@ -116,11 +119,16 @@ class RuntimeConfig:
     replay_gifs: bool = True
     dry_run: bool = False
     marquee: MarqueeConfig = field(default_factory=MarqueeConfig)
+    display_mode: str = "pet"
+    theme: str = "classic"
+    automatic: bool = False
 
 
-def load_config(path: Path | None = None) -> RuntimeConfig:
+def load_config(path: Path | None = None, *, display_device: str | None = None) -> RuntimeConfig:
     config_path = path or default_config_path()
     if not config_path.exists():
+        if display_device is not None:
+            raise ConfigError(f"Display device {display_device!r} is not configured")
         return RuntimeConfig()
 
     try:
@@ -128,6 +136,9 @@ def load_config(path: Path | None = None) -> RuntimeConfig:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"Invalid TOML in {config_path}: {exc}") from exc
     display = _table(data.get("display"))
+    automatic = _optional_bool(display.get("automatic"), False)
+    if automatic:
+        display = scheduled_display(display, _table(data.get("schedule")), datetime.now())
     pet = _table(data.get("pet"))
     daemon = _table(data.get("daemon"))
     assistant = _table(data.get("assistant"))
@@ -137,10 +148,13 @@ def load_config(path: Path | None = None) -> RuntimeConfig:
     marquee = _table(data.get("marquee"))
 
     return RuntimeConfig(
-        address=_optional_str(display.get("address")),
+        address=_display_address(display, display_device),
         brightness=_optional_int(display.get("brightness"), default=20),
         save_slot=_optional_int(display.get("save_slot"), default=None),
         playback=_playback_mode(display.get("playback")),
+        display_mode=_display_mode(display.get("mode")),
+        theme=_theme(display.get("theme")),
+        automatic=automatic,
         stream_frame_ms=_optional_int(display.get("stream_frame_ms"), default=220) or 220,
         pet_id=_optional_str(pet.get("id")) or "dino",
         assets_dir=_path(pet.get("assets_dir"), default_assets_dir()),
@@ -178,6 +192,9 @@ def merge_overrides(config: RuntimeConfig, **overrides: Any) -> RuntimeConfig:
         "brightness": config.brightness,
         "save_slot": config.save_slot,
         "playback": config.playback,
+        "display_mode": config.display_mode,
+        "theme": config.theme,
+        "automatic": config.automatic,
         "stream_frame_ms": config.stream_frame_ms,
         "pet_id": config.pet_id,
         "assets_dir": config.assets_dir,
@@ -268,6 +285,53 @@ def _playback_mode(value: object) -> str:
     if mode not in {"gif", "stream"}:
         return "gif"
     return mode
+
+
+def _theme(value: object) -> str:
+    theme = (_optional_str(value) or "classic").lower()
+    if theme not in THEMES:
+        raise ConfigError(f"Unknown theme {theme!r}; expected one of {', '.join(THEMES)}")
+    return theme
+
+
+def scheduled_display(display: dict[str, object], schedule: dict[str, object], now: datetime) -> dict[str, object]:
+    profiles = {}
+    for period in ("day", "night"):
+        profile = _table(schedule.get(period))
+        start = _optional_str(profile.get("start"))
+        if not start or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", start):
+            raise ConfigError(f"Expected HH:MM for schedule.{period}.start")
+        if start in profiles:
+            raise ConfigError("Day and night must start at different times")
+        selected = display.copy()
+        for key in ("device", "brightness", "theme"):
+            if key in profile:
+                selected[key] = profile[key]
+        _display_address(selected, None)
+        _theme(selected.get("theme"))
+        profiles[start] = selected
+
+    # Before the first transition of the day, yesterday's last profile is active.
+    clock = now.strftime("%H:%M")
+    active = max((start for start in profiles if start <= clock), default=max(profiles))
+    return profiles[active]
+
+
+def _display_mode(value: object) -> str:
+    mode = (_optional_str(value) or "pet").lower()
+    if mode not in {"pet", "rate_limits"}:
+        raise ConfigError(f"Unknown display mode {mode!r}; expected pet or rate_limits")
+    return mode
+
+
+def _display_address(display: dict[str, object], device_override: str | None) -> str | None:
+    device = device_override or _optional_str(display.get("device"))
+    if device is None:
+        return _optional_str(display.get("address"))
+    address = _optional_str(_table(display.get("devices")).get(device))
+    if address is None:
+        raise ConfigError(f"Display device {device!r} is not configured in [display.devices]")
+    return address
 
 
 def _assistant_backends(value: object) -> tuple[str, ...]:

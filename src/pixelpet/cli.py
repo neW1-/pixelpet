@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import time
 from pathlib import Path
 
 from .config import (
     ASSISTANT_BACKENDS,
+    THEMES,
     ConfigError,
     RuntimeConfig,
     default_assets_dir,
@@ -14,6 +16,7 @@ from .config import (
     merge_overrides,
 )
 from .daemon import PixelPetDaemon, state_reader_for_config
+from .display_status import publish
 from .led_driver import DisplayError, DryRunDisplay, PixelDisplay
 from .marquee import render_status_gif
 from .pet_pack import PetPackError, create_pet_pack, list_pets, load_pet
@@ -43,9 +46,12 @@ def build_parser() -> argparse.ArgumentParser:
     run = subparsers.add_parser("run", help="Run the status daemon.")
     add_common_config_flags(run)
     run.add_argument("--address", help="Bluetooth address of the iPixel display.")
+    run.add_argument("--device", help="Configured display name from [display.devices].")
+    run.add_argument("--theme", choices=THEMES, help="Override the rate-limit theme.")
     run.add_argument("--brightness", type=int, help="Fixed display brightness.")
     run.add_argument("--save-slot", type=int, help="Save GIFs to this display slot before showing them.")
     run.add_argument("--playback", choices=["gif", "stream"], help="Display playback mode.")
+    run.add_argument("--mode", dest="display_mode", choices=["pet", "rate_limits"], help="Display content mode.")
     run.add_argument("--stream-frame-ms", type=int, help="Frame cadence for stream playback.")
     run.add_argument("--pet", dest="pet_id", help="Pet id to use.")
     run.add_argument("--assets-dir", type=Path, help="Directory containing pet packs.")
@@ -68,12 +74,14 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--opencode-db-path", type=Path, help="OpenCode SQLite database path.")
     status.add_argument("--vscode-user-dir", type=Path, help="VS Code user data directory.")
     status.add_argument("--done-timeout-seconds", type=float, help="How long done stays visible.")
-    status.set_defaults(func=print_status)
+    status.add_argument("--mode", dest="display_mode", choices=["pet", "rate_limits"], help="Print assistant status or rate limits.")
+    status.set_defaults(func=print_status, display_mode="pet")
 
     show = subparsers.add_parser("show", help="Send one explicit status GIF and exit.")
     add_common_config_flags(show)
     show.add_argument("status", choices=[status.value for status in REQUIRED_STATUSES])
     show.add_argument("--address", help="Bluetooth address of the iPixel display.")
+    show.add_argument("--device", help="Configured display name from [display.devices].")
     show.add_argument("--brightness", type=int, help="Fixed display brightness.")
     show.add_argument("--save-slot", type=int, help="Save GIFs to this display slot before showing them.")
     show.add_argument("--playback", choices=["gif", "stream"], help="Display playback mode.")
@@ -130,14 +138,27 @@ def run_daemon(args: argparse.Namespace) -> int:
 async def run_with_hot_reload(args: argparse.Namespace, daemon: PixelPetDaemon) -> None:
     config_path = args.config or default_config_path()
     config_stamp = file_stamp(config_path)
+    last_minute = int(time.time() // 60)
+    reported = None
 
     await daemon.display.connect()
     try:
         while True:
             await daemon.tick()
+            if daemon.config != reported and not daemon.config.dry_run:
+                try:
+                    publish(config_path, daemon.config)
+                except (OSError, ValueError) as exc:
+                    print(f"Could not save display status: {exc}", flush=True)
+                reported = daemon.config
             await asyncio.sleep(daemon.sleep_seconds())
+            minute = int(time.time() // 60)
+            check_schedule = daemon.config.automatic and minute != last_minute
+            last_minute = minute
             if daemon.config.hot_reload:
-                config_stamp = await reload_config_if_changed(args, daemon, config_path, config_stamp)
+                config_stamp = await reload_config_if_changed(
+                    args, daemon, config_path, config_stamp, check_schedule=check_schedule
+                )
     finally:
         await daemon.display.disconnect()
 
@@ -147,13 +168,17 @@ async def reload_config_if_changed(
     daemon: PixelPetDaemon,
     config_path: Path,
     last_stamp: tuple[int, int] | None,
+    *,
+    check_schedule: bool = False,
 ) -> tuple[int, int] | None:
     current_stamp = file_stamp(config_path)
-    if current_stamp == last_stamp:
+    if current_stamp == last_stamp and not check_schedule:
         return last_stamp
 
     try:
         config = _config_from_args(args)
+        if config == daemon.config and current_stamp == last_stamp:
+            return current_stamp
         pet = load_pet(config.pet_id, config.assets_dir)
         pet.validate_or_raise(check_images=True)
         await daemon.reconfigure(config, pet)
@@ -176,7 +201,10 @@ def print_status(args: argparse.Namespace) -> int:
     config = _config_from_args(args)
     reader = state_reader_for_config(config)
     snapshot = reader.current_status()
-    print(f"{snapshot.status.value}: {snapshot.reason}")
+    if snapshot.rate_limits is not None:
+        print(snapshot.rate_limits.summary())
+    else:
+        print(f"{snapshot.status.value}: {snapshot.reason}")
     return 0
 
 
@@ -265,12 +293,14 @@ def create_pet(args: argparse.Namespace) -> int:
 
 
 def _config_from_args(args: argparse.Namespace) -> RuntimeConfig:
-    config = load_config(args.config)
+    config = load_config(args.config, display_device=getattr(args, "device", None))
     overrides = {
         "address": getattr(args, "address", None),
         "brightness": getattr(args, "brightness", None),
         "save_slot": getattr(args, "save_slot", None),
         "playback": getattr(args, "playback", None),
+        "display_mode": getattr(args, "display_mode", None),
+        "theme": getattr(args, "theme", None),
         "stream_frame_ms": getattr(args, "stream_frame_ms", None),
         "pet_id": getattr(args, "pet_id", None),
         "assets_dir": getattr(args, "assets_dir", None),

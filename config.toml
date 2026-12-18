@@ -1,12 +1,32 @@
 [display]
-address = "7D157B3A-F9F5-06B7-DEC5-A962DAAB7E72"
+device = "1"
+automatic = false
+theme = "hal"
+mode = "rate_limits"
 brightness = 50
 playback = "stream"
 stream_frame_ms = 50
 
+[display.devices]
+# LED_BLE_1F164BC0 (previous UUID: 71E45EFC-037D-24B2-1206-B12957513C59)
+"1" = "D30AD339-264E-F3D0-E238-DE968A9DB065"
+# LED_BLE_F16C3591 (previous UUID: 7D157B3A-F9F5-06B7-DEC5-A962DAAB7E72)
+"2" = "302B68A4-AED5-18B0-39D6-0C817C63D82C"
+
+[schedule.day]
+start = "07:00"
+device = "1"
+theme = "bars"
+brightness = 35
+
+[schedule.night]
+start = "22:00"
+device = "2"
+theme = "minimal"
+brightness = 8
+
 [pet]
 id = "hal"
-assets_dir = "/Users/martin/Documents/PixelPet/assets/pets"
 
 [daemon]
 poll_seconds = 3
