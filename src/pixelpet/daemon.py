@@ -10,7 +10,9 @@ from typing import Protocol
 from .assistant_state import RateLimits, StatusReader, StatusSnapshot
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
-from .config import DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
+from .config import LIVE_THEMES, DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
+from .detail_themes import PANELS, render_panel
+from .live_themes import render_live
 from .led_driver import DryRunDisplay, PixelDisplay
 from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_status_gif
 from .opencode_state import OpencodeStateReader
@@ -185,7 +187,7 @@ class PixelPetDaemon:
 
     @property
     def static_limits(self) -> bool:
-        return self.config.display_mode == "rate_limits" and self.config.theme != "hal"
+        return self.config.display_mode == "rate_limits" and self.config.theme not in LIVE_THEMES
 
     def sleep_seconds(self) -> float:
         if self.config.playback == "stream" and not self.static_limits:
@@ -193,16 +195,21 @@ class PixelPetDaemon:
         return self.config.poll_seconds
 
     def render(self, snapshot: StatusSnapshot) -> RenderedGif:
-        if self.config.theme == "hal" and self.config.display_mode == "rate_limits":
-            if snapshot.status == Status.IDLE:
-                if self.limit_reader is None or self.limit_reader.codex_home != self.config.codex_home:
-                    self.limit_reader = CodexRateLimitReader(self.config.codex_home)
-                limits = self.limit_reader.current_status().rate_limits
-                return render_rate_limits(limits or RateLimits(), self.config.marquee.cache_dir, "hal")
-        elif self.config.display_mode == "rate_limits":
+        limits = None
+        if self.static_limits:
             return render_rate_limits(
                 snapshot.rate_limits or RateLimits(), self.config.marquee.cache_dir, self.config.theme
             )
+        if self.config.display_mode == "rate_limits":
+            if self.limit_reader is None or self.limit_reader.codex_home != self.config.codex_home:
+                self.limit_reader = CodexRateLimitReader(self.config.codex_home)
+            limits = self.limit_reader.current_status().rate_limits or RateLimits()
+            if self.config.theme in PANELS:
+                return render_panel(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
+            if snapshot.status == Status.IDLE:
+                return render_rate_limits(limits, self.config.marquee.cache_dir, self.config.theme)
+            if self.config.theme != "hal":
+                return render_live(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
         marquee_config = effective_marquee_config(self.config.marquee)
         message = marquee_message(
             snapshot,
@@ -217,9 +224,10 @@ class PixelPetDaemon:
             snapshot.status,
             message,
             marquee_config,
-            cost=snapshot.cost,
+            cost=None if limits else snapshot.cost,
             backend=snapshot.backend,
-            usage=snapshot.usage,
+            usage=None if limits else snapshot.usage,
+            limits=limits,
         )
 
 
@@ -271,7 +279,7 @@ def build_state_reader(backend: str, config: RuntimeConfig) -> StatusReader:
 
 
 def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
-    if config.display_mode == "rate_limits" and config.theme == "hal":
+    if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
         return build_state_reader("codex_desktop", config)
     if config.display_mode == "rate_limits":
         return CodexRateLimitReader(config.codex_home)
@@ -303,7 +311,7 @@ def display_signature(config: RuntimeConfig) -> tuple[bool, str | None, int | No
 
 def reader_signature(config: RuntimeConfig) -> tuple:
     return (
-        config.theme == "hal",
+        config.theme in LIVE_THEMES,
         config.display_mode,
         config.assistant_backends,
         config.codex_home,

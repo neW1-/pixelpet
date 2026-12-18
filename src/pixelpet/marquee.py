@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .assistant_state import SessionUsage
+from .assistant_state import RateLimits, SessionUsage
 from .config import MarqueeConfig
 from .status import Status
 
@@ -130,9 +130,10 @@ def render_status_gif(
     cost: float | None = None,
     backend: str | None = None,
     usage: SessionUsage | None = None,
+    limits: RateLimits | None = None,
 ) -> RenderedGif:
     normalized = normalize_message(message, status, config.max_chars)
-    if not config.enabled and not config.badge_patterns:
+    if not config.enabled and not config.badge_patterns and limits is None:
         return RenderedGif(
             base_gif,
             f"base:{pet_id}:{status.value}",
@@ -141,7 +142,7 @@ def render_status_gif(
         )
 
     render_message = normalized if config.enabled else STATUS_LABELS[status]
-    key = render_key(base_gif, pet_id, status, render_message, config, cost=cost, backend=backend, usage=usage)
+    key = render_key(base_gif, pet_id, status, render_message, config, cost=cost, backend=backend, usage=usage, limits=limits)
     output = config.cache_dir.expanduser() / f"{key}.gif"
     duration_seconds = marquee_duration_seconds(
         render_message,
@@ -164,6 +165,7 @@ def render_status_gif(
             cost=cost,
             backend=backend,
             usage=usage,
+            limits=limits,
         )
     return RenderedGif(output, key, render_message, duration_seconds)
 
@@ -177,6 +179,7 @@ def render_key(
     cost: float | None = None,
     backend: str | None = None,
     usage: SessionUsage | None = None,
+    limits: RateLimits | None = None,
 ) -> str:
     stat = base_gif.stat()
     cost_part = f"{cost:.4f}" if cost is not None else "no-cost"
@@ -200,6 +203,7 @@ def render_key(
             cost_part,
             backend or "any",
             usage_part,
+            f"limits-v2:{limits.short_remaining}:{limits.weekly_remaining}" if limits else "",
         ]
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
@@ -219,6 +223,7 @@ def compose_marquee_gif(
     cost: float | None = None,
     backend: str | None = None,
     usage: SessionUsage | None = None,
+    limits: RateLimits | None = None,
 ) -> None:
     try:
         from PIL import Image, ImageDraw, ImageSequence
@@ -241,7 +246,9 @@ def compose_marquee_gif(
             draw_status_badge(draw, status, index, backend)
         if show_message:
             draw_text(draw, message, LANE_X + offset, TEXT_Y)
-        if show_cost:
+        if limits:
+            draw_limit_column(draw, limits)
+        elif show_cost:
             draw_usage(draw, usage, cost, COST_X, COST_Y_LINE1, COST_Y_LINE2)
         frames.append(frame)
 
@@ -251,7 +258,9 @@ def compose_marquee_gif(
         draw = ImageDraw.Draw(frame)
         if draw_badge:
             draw_status_badge(draw, status, index, backend)
-        if show_cost:
+        if limits:
+            draw_limit_column(draw, limits)
+        elif show_cost:
             draw_usage(draw, usage, cost, COST_X, COST_Y_LINE1, COST_Y_LINE2)
         frames.append(frame)
 
@@ -492,3 +501,23 @@ def token_lines(tokens: int) -> tuple[str, str]:
     elif tokens < 10_000_000:
         return f"{tokens / 1_000_000:.1f}", "M"
     return str(tokens // 1_000_000), "M"
+
+def draw_limit_column(draw, limits: RateLimits) -> None:
+    # HAL leaves seven columns below its badge. At 100, borrow two pixels from the outer rim.
+    draw.rectangle((0, 10, 6, 31), fill=BADGE_BLACK)
+    for y, label, value, color in (
+        (10, "H", limits.short_remaining, (255, 166, 68)),
+        (21, "W", limits.weekly_remaining, (70, 207, 204)),
+    ):
+        glyph = ("101", "111", "101", "101") if label == "H" else ("10001", "10101", "10101", "01010")
+        for row, pattern in enumerate(glyph):
+            for x, bit in enumerate(pattern):
+                if bit == "1":
+                    draw.point((3 - len(pattern) // 2 + x, y + row), fill=color)
+        if value == 100:
+            draw.line((0, y + 5, 0, y + 9), fill=color)
+            draw.rectangle((7, y + 5, 8, y + 9), fill=BADGE_BLACK)
+            draw_text_unclipped(draw, "00", 2, y + 5, color)
+        else:
+            text = "--" if value is None else str(value)
+            draw_text_unclipped(draw, text, (7 - measure_text(text)) // 2, y + 5, color)

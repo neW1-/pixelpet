@@ -3,9 +3,12 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .assistant_state import RateLimits, format_reset
+from .assistant_state import RateLimits, StatusSnapshot, format_reset
+from .detail_themes import PANELS, render_panel
+from .live_themes import ART, render_live
+from .status import Status
 from .config import THEMES, default_assets_dir
-from .marquee import FONT_3X5, RenderedGif, draw_text_unclipped, measure_text
+from .marquee import FONT_3X5, RenderedGif, draw_limit_column, draw_text_unclipped, measure_text
 
 
 def render_rate_limits(limits: RateLimits, cache_dir: Path, theme: str = "classic") -> RenderedGif:
@@ -14,6 +17,10 @@ def render_rate_limits(limits: RateLimits, cache_dir: Path, theme: str = "classi
     message = limits.summary()
     if theme not in THEMES:
         raise ValueError(f"Unknown rate limit theme: {theme}")
+    if theme in PANELS:
+        return render_panel(theme, StatusSnapshot(Status.IDLE, "Idle"), limits, cache_dir)
+    if theme in ART:
+        return render_live(theme, StatusSnapshot(Status.IDLE, "Idle"), limits, cache_dir)
     if theme == "hal":
         return render_hal_idle(limits, cache_dir)
     key = hashlib.sha256(f"rate-limits-v3|{theme}|{message}".encode()).hexdigest()[:24]
@@ -34,7 +41,7 @@ def render_hal_idle(limits: RateLimits, cache_dir: Path) -> RenderedGif:
     source = default_assets_dir() / "hal" / "gifs" / "idle.gif"
     columns = ((limits.short_label, limits.short_remaining), ("WK", limits.weekly_remaining))
     message = " / ".join(f"{label} {value if value is not None else '--'}%" for label, value in columns)
-    key = hashlib.sha256(f"hal-idle-v1|{source.stat().st_mtime_ns}|{message}".encode()).hexdigest()[:24]
+    key = hashlib.sha256(f"hal-idle-v3|{source.stat().st_mtime_ns}|{message}".encode()).hexdigest()[:24]
     output = cache_dir / f"{key}.gif"
     with Image.open(source) as gif:
         duration = gif.info.get("duration", 260)
@@ -45,12 +52,8 @@ def render_hal_idle(limits: RateLimits, cache_dir: Path) -> RenderedGif:
             for frame in ImageSequence.Iterator(gif):
                 image = frame.convert("RGB")
                 draw = ImageDraw.Draw(image)
-                draw.rectangle((0, 0, 31, 10), fill="black")
-                for center, (label, value) in zip((7, 24), columns):
-                    text = "--%" if value is None else f"{value}%"
-                    color = (255, 68, 32) if value is not None and value <= 10 else (255, 165, 72)
-                    draw_text_unclipped(draw, label, center - measure_text(label) // 2, 0, (110, 165, 190))
-                    draw_text_unclipped(draw, text, center - measure_text(text) // 2, 6, color)
+                draw_limit_column(draw, limits)
+                draw_text_unclipped(draw, "IDLE", 13, 2, (110, 165, 190))
                 frames.append(image)
             frames[0].save(output, save_all=True, append_images=frames[1:], duration=duration, loop=0)
     return RenderedGif(output, key, message, total)

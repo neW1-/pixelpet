@@ -1,7 +1,7 @@
 [display]
-device = "1"
+device = "2"
 automatic = false
-theme = "hal"
+theme = "signal"
 mode = "rate_limits"
 brightness = 50
 playback = "stream"

@@ -113,14 +113,23 @@ pixelpet run --device 2 --mode pet
 
 On macOS, `bash scripts/select_display.sh 1` or `bash scripts/select_display.sh 2`
 selects the device persistently and starts a background daemon if needed.
-Append a theme name (`classic`, `bars`, `minimal`, `dusk`, `jumbo`, `ember`, `battery`, `orbit`, or `hal`) to select a
+Append a theme name (`classic`, `bars`, `minimal`, `dusk`, `jumbo`, `ember`, `battery`, `orbit`, `hal`, `bot`, `radar`, `peaks`, `lighthouse`, `jelly`, `rocket`, `cat`, `terminal`, `reactor`, or `signal`) to select a
 layout manually. Manual selection lasts until `bash scripts/select_display.sh auto`.
 Automatic mode follows the Mac's local clock and reads device, brightness and
 theme from `[schedule.day]` and `[schedule.night]`. Keep hot reload enabled
 for transitions and live edits. The upper percentage is the short window,
 the lower one is weekly. Each countdown sits under its percentage.
-The `hal` theme follows Codex Desktop activity. When idle, the animated
-eye shows the short and weekly percentages remaining side by side above it.
+
+The animated themes follow Codex Desktop. HAL shows remaining percentages
+beside its eye, with H for the short window and W for the week. In `bot`,
+`radar`, `peaks`, `lighthouse`, `jelly`, `rocket` and `cat`, activity appears above the animation and remaining
+percentages below (short window first). Idle frames label both limits.
+
+The `terminal`, `reactor` and `signal` themes use HAL's badge and quota column.
+The top line scrolls the current status, working activity and thread title.
+The artwork changes for idle and active turns. A question mark signals an
+approval, an exclamation mark requests input, X indicates failure and OK
+marks completion.
 
 The rate-limit mode displays the percentage **remaining** in the Codex hourly
 and weekly quotas, with a color-coded bar for each. The hourly label follows
