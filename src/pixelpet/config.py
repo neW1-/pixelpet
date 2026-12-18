@@ -11,7 +11,8 @@ from typing import Any
 
 
 ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot")
-THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", "hal")
+LIVE_THEMES = ("hal", "radar", "bot", "peaks", "lighthouse", "jelly", "rocket", "cat", "terminal", "reactor", "signal")
+THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", *LIVE_THEMES)
 
 
 class ConfigError(ValueError):

@@ -6,11 +6,15 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from pixelpet.assistant_state import RateLimits, format_reset
+from pixelpet.assistant_state import RateLimits, SessionUsage, StatusSnapshot, format_reset
+from pixelpet.config import LIVE_THEMES, MarqueeConfig, RuntimeConfig
+from pixelpet.daemon import PixelPetDaemon
+from pixelpet.pet_pack import load_pet
+from pixelpet.status import Status
 from pixelpet.cli import _config_from_args, build_parser
 from pixelpet.codex_rate_limits import CodexRateLimitReader
 from pixelpet.rate_limit_display import render_rate_limits
@@ -32,6 +36,29 @@ def rate_event(timestamp: int, short: float, weekly: float, *, limit_id: str = "
 
 
 class RateLimitsTest(unittest.TestCase):
+    def test_live_themes_follow_limits_instead_of_token_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for theme in LIVE_THEMES:
+                config = RuntimeConfig(
+                    theme=theme, display_mode="rate_limits", dry_run=True, pet_id="hal",
+                    marquee=MarqueeConfig(cache_dir=Path(tmp)),
+                )
+                daemon = PixelPetDaemon.from_config(config, load_pet("hal", config.assets_dir))
+                reader = Mock(codex_home=config.codex_home)
+                daemon.limit_reader = reader
+                for status in Status:
+                    with self.subTest(theme=theme, status=status):
+                        sample = reader.current_status.return_value
+                        sample.rate_limits = RateLimits("5H", 100, 100)
+                        first = daemon.render(StatusSnapshot(status, "test"))
+                        second = daemon.render(StatusSnapshot(status, "test", usage=SessionUsage(2000)))
+                        self.assertEqual(first.key, second.key)
+                        sample.rate_limits = RateLimits("5H", 0, None)
+                        self.assertNotEqual(first.key, daemon.render(StatusSnapshot(status, "test")).key)
+                        with Image.open(first.path) as image:
+                            self.assertEqual(image.size, (32, 32))
+                            self.assertGreater(image.n_frames, 1)
+
     def test_select_latest_account_sample_and_refresh_after_append(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
