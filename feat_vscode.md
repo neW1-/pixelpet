@@ -9,8 +9,14 @@ that returns one `StatusSnapshot` per poll.
 
 ## Data source
 
-VS Code changed where it stores Copilot sessions, so the reader opens all three:
+VS Code changed where it stores Copilot sessions, so the reader supports these sources:
 
+- **Agent-host SDK sessions:** `<User>/globalStorage/agent-host.db` links
+  `chats_v2.provider_data.sdkSessionId` to
+  `~/.copilot/session-state/<sdkSessionId>/events.jsonl`. The reader joins
+  `sessions_v2` to include only VS Code's `copilotcli` chats, excluding archived
+  or tombstoned chats and unrelated standalone CLI sessions. Titles come from
+  the catalog; additional metadata comes from `~/.copilot/session-store.db`.
 - **Primary (legacy):** Copilot agent transcripts, per-workspace JSONL files:
   `<User>/workspaceStorage/<hash>/GitHub.copilot-chat/transcripts/<sessionId>.jsonl`
   (glob `*/GitHub.copilot-chat/transcripts/*.jsonl` under `<User>/workspaceStorage`).
@@ -38,6 +44,8 @@ assistant.turn_start   { data: { turnId } }
 assistant.message      { data: { messageId, content, toolRequests[ {toolCallId,name,arguments} ] } }
 tool.execution_start   { data: { toolCallId, toolName, arguments } }
 tool.execution_complete{ data: { toolCallId, success, result } }
+permission.requested  { data: { requestId, permissionRequest: { kind, toolCallId } } }
+permission.completed  { data: { requestId, toolCallId, result, decisionSource } }
 assistant.turn_end     { data: { turnId } }
 ```
 
@@ -55,6 +63,11 @@ signal queued agent work (`WORKING`).
 
 ## Status inference
 
+- **Pending permission:** `permission.requested` without a matching
+  `permission.completed` (by `requestId`) -> `PERMISSION_REQUIRED` / `NEEDS APPROVAL`.
+  Tool completion, turn completion, or session shutdown clears obsolete requests.
+  Pending approvals do not expire with the activity window and take priority
+  over other sessions, using the existing `?` badge.
 - **Open turn:** last `assistant.turn_start` has no matching `assistant.turn_end`.
 - **Open tool:** a `tool.execution_start` without a matching `tool.execution_complete`
   (matched by `toolCallId`).
@@ -75,10 +88,9 @@ session-store `updated_at`); the most recent active session wins.
 
 ## Known limitation
 
-No VS Code data source carries a pending-approval / waiting-input marker
-(checked: transcripts, `session-store.db`, and `~/.copilot/session-state/`).
-The `vscode_copilot` backend therefore emits `working`, `done`, `idle`,
-`failed_offline` only - no `permission_required` / `needs_input`.
+The `vscode_copilot` backend does not currently map conversational input prompts
+to `needs_input`. Approval detection requires the SDK permission events; older
+session snapshots continue to provide tool and turn status only.
 
 ## Files
 

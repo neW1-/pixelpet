@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -46,6 +49,14 @@ def user_message(ms: int) -> dict[str, Any]:
     return event("user.message", {"content": "hello"}, ms)
 
 
+def permission_request(request_id: str, call_id: str, ms: int) -> dict[str, Any]:
+    return event(
+        "permission.requested",
+        {"requestId": request_id, "permissionRequest": {"kind": "write", "toolCallId": call_id}},
+        ms,
+    )
+
+
 class Fixture:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -86,7 +97,36 @@ class Fixture:
                 handle.write(json.dumps(op) + "\n")
 
     def reader(self) -> VscodeStateReader:
-        return VscodeStateReader(user_dir=self.root, now_ms=lambda: NOW_MS)
+        return VscodeStateReader(
+            user_dir=self.root, now_ms=lambda: NOW_MS, copilot_home=self.root / ".copilot"
+        )
+
+    def sdk_session(
+        self, session_id: str, events: list[dict[str, Any]], *, registered: bool = True
+    ) -> None:
+        path = self.root / ".copilot" / "session-state" / session_id / "events.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text("".join(json.dumps(entry) + "\n" for entry in events), encoding="utf-8")
+        if not registered:
+            return
+        db_path = self.root / "User" / "globalStorage" / "agent-host.db"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(db_path)) as connection, connection:
+            connection.execute(
+                "create table if not exists sessions_v2 (session_uri text, provider text, payload text)"
+            )
+            connection.execute(
+                "create table if not exists chats_v2 (owner_session_uri text, storage_resource text, "
+                "provider_data text, metadata text, tombstoned integer, archived integer)"
+            )
+            connection.execute(
+                "insert into sessions_v2 values (?, ?, ?)",
+                ("copilotcli:/frontend", "copilotcli", json.dumps({"data": {"summary": "Fix drift"}})),
+            )
+            connection.execute(
+                "insert into chats_v2 values (?, ?, ?, ?, 0, 0)",
+                ("copilotcli:/frontend", "copilotcli:/chat", json.dumps({"sdkSessionId": session_id}), "{}"),
+            )
 
     def __enter__(self) -> "Fixture":
         return self
@@ -100,6 +140,119 @@ def fixture() -> Fixture:
 
 
 class VscodeStateReaderTest(unittest.TestCase):
+    def test_sdk_write_approval_uses_permission_state(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [permission_request("p1", "call", NOW_MS - 1000)])
+
+            status = fx.reader().current_status()
+
+            self.assertEqual(status.status, Status.PERMISSION_REQUIRED)
+            self.assertEqual(status.activity, "NEEDS APPROVAL")
+            self.assertEqual(status.backend, "vscode")
+
+    def test_permission_wins_over_running_tool_and_newer_session(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [
+                tool_start("create_file", "call", {}, NOW_MS - 3000),
+                permission_request("p1", "call", NOW_MS - 2000),
+            ])
+            fx.session("newer", [user_message(NOW_MS - 1000)])
+
+            status = fx.reader().current_status()
+
+            self.assertEqual(status.thread_id, "sdk1")
+            self.assertEqual(status.status, Status.PERMISSION_REQUIRED)
+
+    def test_permission_remains_visible_beyond_active_window(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [permission_request("p1", "call", NOW_MS - 1000)])
+            path = fx.root / ".copilot" / "session-state" / "sdk1" / "events.jsonl"
+            os.utime(path, (NOW_MS / 1000, NOW_MS / 1000))
+            reader = VscodeStateReader(
+                user_dir=fx.root, copilot_home=fx.root / ".copilot",
+                now_ms=lambda: NOW_MS + 600_000,
+            )
+
+            self.assertEqual(reader.current_status().status, Status.PERMISSION_REQUIRED)
+
+    def test_permission_response_resumes_work_for_allow_or_skip(self) -> None:
+        for result in ("approved", "denied"):
+            with self.subTest(result=result), fixture() as fx:
+                fx.sdk_session("sdk1", [
+                    tool_start("create_file", "call", {}, NOW_MS - 3000),
+                    permission_request("p1", "call", NOW_MS - 2000),
+                    event("permission.completed", {"requestId": "p1", "result": {"kind": result}}, NOW_MS - 1000),
+                ])
+
+                self.assertEqual(fx.reader().current_status().status, Status.WORKING)
+
+    def test_permission_response_only_clears_matching_request(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [
+                permission_request("p1", "call1", NOW_MS - 3000),
+                permission_request("p2", "call2", NOW_MS - 2000),
+                event("permission.completed", {"requestId": "p2"}, NOW_MS - 1000),
+            ])
+
+            self.assertEqual(fx.reader().current_status().status, Status.PERMISSION_REQUIRED)
+
+    def test_finished_tool_or_session_clears_pending_permission(self) -> None:
+        for terminal in (tool_complete("call", NOW_MS - 1000), turn_end(NOW_MS - 1000),
+                         event("session.shutdown", {}, NOW_MS - 1000)):
+            with self.subTest(terminal=terminal["type"]), fixture() as fx:
+                fx.sdk_session("sdk1", [permission_request("p1", "call", NOW_MS - 2000), terminal])
+
+                self.assertNotEqual(fx.reader().current_status().status, Status.PERMISSION_REQUIRED)
+
+    def test_agent_host_sdk_session_is_working(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [tool_start("read_file", "call", {}, NOW_MS - 1000)])
+            status = fx.reader().current_status()
+
+            self.assertEqual(status.thread_id, "sdk1")
+            self.assertEqual(status.status, Status.WORKING)
+            self.assertEqual(status.activity, "READING FILES")
+            self.assertEqual(status.title, "Fix drift")
+
+    def test_agent_host_works_without_legacy_workspace_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(Path(tmp))
+            shutil.rmtree(fx.root / "User" / "workspaceStorage")
+            fx.sdk_session("sdk1", [user_message(NOW_MS - 1000)])
+
+            self.assertEqual(fx.reader().current_status().status, Status.WORKING)
+
+    def test_agent_host_completed_session_is_done(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [user_message(NOW_MS - 2000), turn_end(NOW_MS - 1000)])
+
+            self.assertEqual(fx.reader().current_status().status, Status.DONE)
+
+    def test_unrelated_sdk_session_is_not_selected(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [user_message(NOW_MS - 2000)])
+            fx.sdk_session("unrelated", [user_message(NOW_MS - 1000)], registered=False)
+
+            self.assertEqual(fx.reader().current_status().thread_id, "sdk1")
+
+    def test_agent_host_missing_transcript_keeps_legacy_sessions(self) -> None:
+        with fixture() as fx:
+            fx.sdk_session("sdk1", [user_message(NOW_MS - 1000)])
+            (fx.root / ".copilot" / "session-state" / "sdk1" / "events.jsonl").unlink()
+            fx.session("legacy", [user_message(NOW_MS - 2000)])
+
+            self.assertEqual(fx.reader().current_status().thread_id, "legacy")
+
+    def test_incompatible_agent_host_database_keeps_legacy_sessions(self) -> None:
+        with fixture() as fx:
+            path = fx.root / "User" / "globalStorage" / "agent-host.db"
+            path.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("create table sessions (session_uri text)")
+            fx.session("legacy", [user_message(NOW_MS - 1000)])
+
+            self.assertEqual(fx.reader().current_status().thread_id, "legacy")
+
     def test_no_sessions_is_idle(self) -> None:
         with fixture() as fx:
             status = fx.reader().current_status()
