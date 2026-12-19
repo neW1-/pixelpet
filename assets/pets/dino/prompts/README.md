@@ -13,3 +13,8 @@ States:
 
 Export each state as a 32x32 animated GIF.
 
+Keep the top ten rows clear for the runtime badge and marquee. Keep essential
+artwork clear of the seven leftmost columns below the badge for usage values.
+Save the six GIFs at the paths in [pet.json](../pet.json). From the repository
+root, run `pixelpet pets validate dino` to check the pack. Running
+`scripts/generate_builtin_dino.py` rewrites the built-in GIFs.

@@ -20,3 +20,8 @@ Status glyphs:
 
 The pet identity should come from the central red eye. Status should always be readable in the upper-left corner.
 
+Keep the top ten rows clear for the runtime badge and marquee. Keep essential
+artwork clear of the seven leftmost columns below the badge for usage values.
+Save the six GIFs at the paths in [pet.json](../pet.json). From the repository
+root, run `pixelpet pets validate hal` to check the pack. Running
+`scripts/generate_builtin_hal.py` rewrites the built-in GIFs.

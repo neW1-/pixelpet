@@ -1,5 +1,7 @@
 # feat: vscode_copilot assistant backend
 
+> Historical design notes. The VS Code backend now reads transcripts, chat sessions and empty-window sessions. See the [README](README.md) for current setup and behavior.
+
 Add a third assistant state backend to PixelPet that watches VS Code Copilot
 agent-mode sessions (the `copilot-agent` JSONL transcripts). It reflects the
 same architecture as `opencode_state.py` / `codex_state.py`: a `StatusReader`
@@ -97,7 +99,7 @@ The `vscode_copilot` backend therefore emits `working`, `done`, `idle`,
 backend = "vscode_copilot"   # aliases: vscode, vscode-copilot, copilot
 
 [vscode]
-user_dir = "/Users/martin/Library/Application Support/Code"
+user_dir = "~/Library/Application Support/Code"
 ```
 
 ## Verification

@@ -1,5 +1,7 @@
 # Codex per-session token usage display
 
+> Historical design notes. Pet mode displays session tokens. Animated quota themes use the remaining account limits. See the [README](README.md) for current setup and behavior.
+
 ## Goal
 Show `tokens_used` from active Codex thread in cost slot (2-line area at left edge), analogous to OpenCode dollar cost display.
 

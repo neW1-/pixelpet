@@ -1,5 +1,7 @@
 # OpenCode Cost Display for Hal9000
 
+> Historical design notes. The OpenCode cost overlay is available in pet mode. See the [README](README.md) for current setup and behavior.
+
 ## Goal
 Show the current OpenCode session cost (in dollars, no `$` sign) on the 32×32
 pixel LED display, positioned to the left of the Hal9000 outline, below the
