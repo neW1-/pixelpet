@@ -19,16 +19,29 @@ class RateLimits:
     weekly_remaining: int | None = None
     short_reset_minutes: int | None = None
     weekly_reset_minutes: int | None = None
+    show_used: bool = False  # Claude reports quota used, Codex reports quota left.
+
+    def shown(self, remaining: int | None) -> int | None:
+        return 100 - remaining if self.show_used and remaining is not None else remaining
+
+    @property
+    def short_shown(self) -> int | None:
+        return self.shown(self.short_remaining)
+
+    @property
+    def weekly_shown(self) -> int | None:
+        return self.shown(self.weekly_remaining)
 
     def reset_message(self) -> str:
         return f"H {format_reset(self.short_reset_minutes)} / W {format_reset(self.weekly_reset_minutes)}"
 
     def summary(self) -> str:
-        short = "--" if self.short_remaining is None else str(self.short_remaining)
-        weekly = "--" if self.weekly_remaining is None else str(self.weekly_remaining)
+        short = "--" if self.short_shown is None else str(self.short_shown)
+        weekly = "--" if self.weekly_shown is None else str(self.weekly_shown)
+        word = "USED" if self.show_used else "LEFT"
         return (
-            f"{self.short_label} {short}% LEFT (RESET {format_reset(self.short_reset_minutes)}) / "
-            f"WEEK {weekly}% LEFT (RESET {format_reset(self.weekly_reset_minutes)})"
+            f"{self.short_label} {short}% {word} (RESET {format_reset(self.short_reset_minutes)}) / "
+            f"WEEK {weekly}% {word} (RESET {format_reset(self.weekly_reset_minutes)})"
         )
 
 

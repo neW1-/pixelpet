@@ -1,4 +1,4 @@
-"""Status-aware art for the 32-pixel Codex display."""
+"""Status-aware art for the 32-pixel display."""
 import hashlib
 import math
 from pathlib import Path
@@ -70,19 +70,26 @@ PANELS = {
 }
 
 
+def panel_message(snapshot: StatusSnapshot, limits: RateLimits) -> str:
+    status = snapshot.status
+    if status == Status.IDLE:
+        return limits.reset_message()
+    details = [STATUS_LABELS[status]]
+    if status == Status.WORKING and snapshot.activity:
+        details.append(snapshot.activity)
+    if snapshot.title:
+        details.append(snapshot.title[:18])
+    return normalize_message(" / ".join(details), status, 56)
+
+
 def render_panel(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache: Path) -> RenderedGif:
     paint, accent = PANELS[theme]
     status = snapshot.status
     busy = status == Status.WORKING
     color = COLORS.get(status, accent)
-    label = STATUS_LABELS[status]
-    details = [label]
-    if busy and snapshot.activity:
-        details.append(snapshot.activity)
-    if status != Status.IDLE and snapshot.title:
-        details.append(snapshot.title[:18])
-    message = limits.reset_message() if status == Status.IDLE else normalize_message(" / ".join(details), status, 56)
-    content = (theme, status.value, message, limits.short_remaining, limits.weekly_remaining)
+    message = panel_message(snapshot, limits)
+    backend = snapshot.backend or "codex"
+    content = (theme, status.value, backend, message, limits.short_shown, limits.weekly_shown)
     key = hashlib.sha256(f"panel-v2|{content}".encode()).hexdigest()[:24]
     output = cache / f"{key}.gif"
     count = panel_frame_count(message)
@@ -93,7 +100,7 @@ def render_panel(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache
         for index in range(count):
             frame = Image.new("RGB", (32, 32))
             draw = ImageDraw.Draw(frame)
-            draw_status_badge(draw, status, index, "codex")
+            draw_status_badge(draw, status, index, backend)
             draw_limit_column(draw, limits)
             draw_panel_message(draw, message, index)
             phase = index % 16

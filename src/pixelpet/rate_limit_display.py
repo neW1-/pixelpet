@@ -42,8 +42,8 @@ def render_rate_limits(
         output.parent.mkdir(parents=True, exist_ok=True)
         image = Image.new("RGB", SQUARE_SIZE)
         draw = ImageDraw.Draw(image)
-        draw_limit(draw, limits.short_label, limits.short_remaining, limits.short_reset_minutes, 0, theme)
-        draw_limit(draw, "WEEK", limits.weekly_remaining, limits.weekly_reset_minutes, 16, theme)
+        draw_limit(draw, limits.short_label, limits.short_remaining, limits.short_reset_minutes, 0, theme, limits.short_shown)
+        draw_limit(draw, "WEEK", limits.weekly_remaining, limits.weekly_reset_minutes, 16, theme, limits.weekly_shown)
         if size == WIDE_SIZE:
             wide = Image.new("RGB", WIDE_SIZE)
             wide.paste(image.crop((0, 0, 32, 16)), (0, 0))
@@ -58,7 +58,7 @@ def render_hal_idle(limits: RateLimits, cache_dir: Path) -> RenderedGif:
 
     source = default_assets_dir() / "hal" / "gifs" / "idle.gif"
     message = limits.reset_message()
-    content = (source.stat().st_mtime_ns, message, limits.short_remaining, limits.weekly_remaining)
+    content = (source.stat().st_mtime_ns, message, limits.short_shown, limits.weekly_shown)
     key = hashlib.sha256(f"hal-idle-v4|{content}".encode()).hexdigest()[:24]
     output = cache_dir / f"{key}.gif"
     with Image.open(source) as gif:
@@ -81,12 +81,13 @@ def render_hal_idle(limits: RateLimits, cache_dir: Path) -> RenderedGif:
 
 def draw_limit(
     draw: object, label: str, remaining: int | None, reset_minutes: int | None,
-    y: int, theme: str = "classic",
+    y: int, theme: str, shown: int | None,
 ) -> None:
+    # Text and gauges use the shown value. Warning colors follow the quota left.
     reset_text = format_reset(reset_minutes)
-    text = "--%" if remaining is None else f"{remaining}%"
+    text = "--%" if shown is None else f"{shown}%"
     if theme in {"jumbo", "ember", "battery", "orbit"}:
-        draw_compact(draw, theme, text, reset_text, remaining, y)
+        draw_compact(draw, theme, text, reset_text, remaining, y, shown)
         return
     if theme != "classic":
         accent = (255, 170, 64) if y == 0 else (66, 207, 204)
@@ -106,7 +107,7 @@ def draw_limit(
         draw_text_unclipped(draw, text, 31 - measure_text(text), top, accent)
         draw_text_unclipped(draw, reset_text, (32 - measure_text(reset_text)) // 2, y + 10, secondary)
         if theme == "bars":
-            filled = round((remaining or 0) / 10)
+            filled = round((shown or 0) / 10)
             for index in range(10):
                 x = 1 + index * 3
                 lit = index < filled
@@ -128,13 +129,13 @@ def draw_limit(
     draw_text_unclipped(draw, "R", 0, y + 6, reset_color)
     draw_text_unclipped(draw, reset_text, 32 - measure_text(reset_text), y + 6, reset_color)
     draw.rectangle((0, y + 12, 31, y + 14), fill=(24, 34, 43))
-    if remaining is not None:
-        width = round(32 * remaining / 100)
+    if shown is not None:
+        width = round(32 * shown / 100)
         if width:
             draw.rectangle((0, y + 12, width - 1, y + 14), fill=color)
 
 
-def draw_compact(draw, theme, text, timer, remaining, y):
+def draw_compact(draw, theme, text, timer, remaining, y, shown):
     accent = (108, 213, 255) if y == 0 else (195, 139, 255)
     dim = (85, 123, 162)
     if theme == "ember":
@@ -162,11 +163,11 @@ def draw_compact(draw, theme, text, timer, remaining, y):
     if theme == "ember":
         draw_text_unclipped(draw, text, 2, y + 1, accent)
         draw_text_unclipped(draw, timer, 30 - measure_text(timer), y + 9, dim)
-        if remaining is not None:
-            draw.point((2 + round(27 * remaining / 100), y + 7), fill=accent)
+        if shown is not None:
+            draw.point((2 + round(27 * shown / 100), y + 7), fill=accent)
         return
 
-    level = (remaining or 0) / 100
+    level = (shown or 0) / 100
     if theme == "battery":
         draw.rectangle((1, y + 1, 13, y + 7), outline=dim)
         draw.line((14, y + 3, 14, y + 5), fill=dim)

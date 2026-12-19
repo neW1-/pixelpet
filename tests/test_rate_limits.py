@@ -53,7 +53,7 @@ class RateLimitsTest(unittest.TestCase):
     def test_daemon_uses_native_wide_live_quota_layout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = RuntimeConfig(
-                address="test-address", theme="signal", display_mode="rate_limits",
+                address="test-address", theme="hal", display_mode="rate_limits",
                 marquee=MarqueeConfig(cache_dir=Path(tmp)),
             )
             daemon = PixelPetDaemon.from_config(config, load_pet(config.pet_id, config.assets_dir))
@@ -71,6 +71,35 @@ class RateLimitsTest(unittest.TestCase):
                 frame = image.convert("RGB")
                 self.assertIsNotNone(frame.crop((17, 0, 64, 10)).getbbox())
                 self.assertIsNotNone(frame.crop((17, 11, 64, 16)).getbbox())
+
+    def test_each_live_theme_has_its_own_wide_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshots = [StatusSnapshot(status, "test", title="A long session title") for status in Status]
+            for snapshot in snapshots:
+                artwork = set()
+                for theme in LIVE_THEMES:
+                    for limits in (RateLimits("5H", 100, 100), RateLimits("5H", 0, None, 0, 8825)):
+                        with self.subTest(theme=theme, status=snapshot.status, limits=limits):
+                            config = RuntimeConfig(
+                                theme=theme, display_mode="rate_limits", dry_run=True, pet_id="hal",
+                                marquee=MarqueeConfig(cache_dir=Path(tmp)),
+                            )
+                            daemon = PixelPetDaemon.from_config(config, load_pet("hal", config.assets_dir))
+                            daemon.display = Mock(size=(64, 16))
+                            daemon.limit_reader = Mock()
+                            daemon.limit_reader.current_status.return_value.rate_limits = limits
+                            rendered = daemon.render(snapshot)
+                            with Image.open(rendered.path) as image:
+                                self.assertEqual(image.size, (64, 16))
+                                self.assertGreater(image.n_frames, 1)
+                                frame = image.convert("RGB")
+                                # Text stays clear of the panel edges and the artwork.
+                                if theme != "hal":
+                                    self.assertIsNone(frame.crop((32, 0, 33, 16)).getbbox())
+                                    self.assertIsNotNone(frame.crop((33, 9, 64, 14)).getbbox())
+                                    self.assertIsNotNone(frame.crop((33, 2, 64, 7)).getbbox())
+                                artwork.add((theme, frame.crop((0, 0, 16, 16)).tobytes()))
+                self.assertEqual(len({art for _, art in artwork}), len(LIVE_THEMES))
 
     def test_live_themes_follow_limits_instead_of_token_count(self):
         with tempfile.TemporaryDirectory() as tmp:

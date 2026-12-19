@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 
-ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot")
+ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot", "claude_code")
+LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code")
 LIVE_THEMES = ("hal", "radar", "bot", "peaks", "lighthouse", "jelly", "rocket", "cat", "terminal", "reactor", "signal")
 THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", *LIVE_THEMES)
 
@@ -21,6 +22,10 @@ class ConfigError(ValueError):
 
 def default_codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
+
+
+def default_claude_home() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).expanduser()
 
 
 def default_opencode_db_path() -> Path:
@@ -110,7 +115,9 @@ class RuntimeConfig:
     pet_id: str = "dino"
     assets_dir: Path = default_assets_dir()
     assistant_backends: tuple[str, ...] = ("codex_desktop",)
+    limits_backend: str = "codex_desktop"
     codex_home: Path = default_codex_home()
+    claude_home: Path = default_claude_home()
     opencode_db_path: Path = default_opencode_db_path()
     vscode_user_dir: Path | None = None
     poll_seconds: float = 3.0
@@ -144,7 +151,9 @@ def load_config(path: Path | None = None, *, display_device: str | None = None) 
     pet = _table(data.get("pet"))
     daemon = _table(data.get("daemon"))
     assistant = _table(data.get("assistant"))
+    limits = _table(data.get("limits"))
     codex = _table(data.get("codex"))
+    claude = _table(data.get("claude"))
     opencode = _table(data.get("opencode"))
     vscode = _table(data.get("vscode"))
     marquee = _table(data.get("marquee"))
@@ -163,7 +172,9 @@ def load_config(path: Path | None = None, *, display_device: str | None = None) 
         pet_id=_optional_str(pet.get("id")) or "dino",
         assets_dir=_path(pet.get("assets_dir"), default_assets_dir()),
 assistant_backends=_assistant_backends(assistant.get("backend")),
+        limits_backend=_limits_backend(limits.get("backend")),
         codex_home=_path(codex.get("home"), default_codex_home()),
+        claude_home=_path(claude.get("home"), default_claude_home()),
         opencode_db_path=_path(opencode.get("db_path"), default_opencode_db_path()),
         vscode_user_dir=_optional_path(vscode.get("user_dir")),
         poll_seconds=_optional_float(daemon.get("poll_seconds"), default=3.0),
@@ -204,7 +215,9 @@ def merge_overrides(config: RuntimeConfig, **overrides: Any) -> RuntimeConfig:
         "pet_id": config.pet_id,
         "assets_dir": config.assets_dir,
         "assistant_backends": config.assistant_backends,
+        "limits_backend": config.limits_backend,
         "codex_home": config.codex_home,
+        "claude_home": config.claude_home,
         "opencode_db_path": config.opencode_db_path,
         "vscode_user_dir": config.vscode_user_dir,
         "poll_seconds": config.poll_seconds,
@@ -381,11 +394,20 @@ def _assistant_backend(value: object) -> str:
         "vscode-copilot": "vscode_copilot",
         "vscode_copilot": "vscode_copilot",
         "copilot": "vscode_copilot",
+        "claude": "claude_code",
+        "claude-code": "claude_code",
     }
     backend = aliases.get(backend, backend)
     if backend not in ASSISTANT_BACKENDS:
         allowed = ", ".join(ASSISTANT_BACKENDS)
         raise ConfigError(f"Unknown assistant backend {backend!r}; expected one of: {allowed}")
+    return backend
+
+
+def _limits_backend(value: object) -> str:
+    backend = _assistant_backend(value)
+    if backend not in LIMITS_BACKENDS:
+        raise ConfigError(f"No rate limits for {backend!r}; expected one of: {', '.join(LIMITS_BACKENDS)}")
     return backend
 
 

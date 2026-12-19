@@ -1,4 +1,4 @@
-"""Animated Codex displays with fixed text lanes above and below the artwork."""
+"""Animated displays with fixed text lanes above and below the artwork."""
 import hashlib
 import math
 from pathlib import Path
@@ -146,16 +146,22 @@ ART = {
 }
 
 
-def quota(label, remaining):
-    percent = "--" if remaining is None else str(remaining)
+def quota(label, value):
+    percent = "--" if value is None else str(value)
     return f"{label} {percent}%"
 
 
-def render_live(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache: Path) -> RenderedGif:
-    paint, color = ART[theme]
+def quota_pair(limits: RateLimits) -> str:
+    short = "--" if limits.short_shown is None else str(limits.short_shown)
+    week = "--" if limits.weekly_shown is None else str(limits.weekly_shown)
+    return f"{short}% {week}%" if len(short + week) <= 5 else f"{short} {week}%"
+
+
+def live_text(theme: str, snapshot: StatusSnapshot, limits: RateLimits) -> tuple[str, str, str]:
+    color = ART[theme][1]
     if snapshot.status == Status.IDLE:
-        top = quota(limits.short_label, limits.short_remaining)
-        bottom = quota("WK", limits.weekly_remaining)
+        top = quota(limits.short_label, limits.short_shown)
+        bottom = quota("WK", limits.weekly_shown)
     elif snapshot.status == Status.WORKING:
         activity = snapshot.activity or "THINKING"
         top = normalize_message(ACTIVITIES.get(activity, activity), snapshot.status, 8)
@@ -163,9 +169,13 @@ def render_live(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache:
         top, color = ALERTS[snapshot.status]
 
     if snapshot.status != Status.IDLE:
-        short = "--" if limits.short_remaining is None else str(limits.short_remaining)
-        week = "--" if limits.weekly_remaining is None else str(limits.weekly_remaining)
-        bottom = f"{short}% {week}%" if len(short + week) <= 5 else f"{short} {week}%"
+        bottom = quota_pair(limits)
+    return top, bottom, color
+
+
+def render_live(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache: Path) -> RenderedGif:
+    paint = ART[theme][0]
+    top, bottom, color = live_text(theme, snapshot, limits)
     message = f"{top} / {bottom}"
     key = hashlib.sha256(f"live-v2|{theme}|{message}|{color}".encode()).hexdigest()[:24]
     output = cache / f"{key}.gif"

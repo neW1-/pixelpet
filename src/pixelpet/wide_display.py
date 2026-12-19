@@ -37,7 +37,7 @@ def render_wide_pet(
     if detail == label:
         detail = ""
     if limits is not None:
-        detail = f"H{_percent(limits.short_remaining)} W{_percent(limits.weekly_remaining)}"
+        detail = f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
     elif config.show_cost:
         usage = ""
         if snapshot.usage is not None and snapshot.usage.display_kind == "tokens":
