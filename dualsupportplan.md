@@ -1,5 +1,7 @@
 # Dual-backend support plan
 
+> Historical design notes. Pet mode supports three backends. Approval and input take precedence, followed by recency and then status priority. See the [README](README.md) for current setup and behavior.
+
 ## Goal
 `RuntimeConfig` accepts 1+ backends. Daemon polls both each tick, picks highest-priority / most-recent snapshot.
 

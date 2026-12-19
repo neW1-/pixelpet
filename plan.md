@@ -1,5 +1,7 @@
 # PixelPet Plan
 
+> Historical design notes. The current daemon supports pet mode, Codex rate limits, multiple backends and scheduled displays. See the [README](README.md) for current setup and behavior.
+
 ## Goal
 
 Build a small Codex status pet for a 32x32 iPixel/MT LED matrix. The first version should run as a Python CLI daemon, infer Codex Desktop status from local Codex state, and upload simple GIF animations to the display through `pypixelcolor`.
@@ -120,7 +122,7 @@ The first implementation includes a deterministic Dino pixel-art generator so th
 Expected config path:
 
 ```text
-/Users/martin/Documents/PixelPet/config.toml
+./config.toml
 ```
 
 Example:
@@ -133,7 +135,7 @@ playback = "gif"
 
 [pet]
 id = "dino"
-assets_dir = "/Users/martin/Documents/PixelPet/assets/pets"
+assets_dir = "./assets/pets"
 
 [daemon]
 poll_seconds = 3
@@ -155,7 +157,7 @@ scroll_step_px = 2
 max_frames = 72
 
 [codex]
-home = "/Users/martin/.codex"
+home = "~/.codex"
 ```
 
 Every config field can be overridden by CLI flags.

@@ -1,5 +1,12 @@
 # PixelPet Agent Notes
 
+## Working in this checkout
+
+- Start in the repository root with Python 3.11+ and the editable install in `.venv`. See [Quick Start](README.md#quick-start).
+- Check `git status -sb` and `git diff -- config.toml` before switching branches or staging. The display selector writes manual choices into this tracked file. Preserve local changes and stage settings only when intended.
+- Use `.venv/bin/pixelpet run --dry-run --once --theme classic --mode rate_limits` for a single render without Bluetooth. A stream tick emits one PNG. Use `--playback gif` to inspect the full animation.
+- Read [pixelhelp.txt](pixelhelp.txt) for the local shortcuts. Shell aliases and the macOS login plist live outside this repository.
+
 ## High-value commands
 - Run from source with imports working: `PYTHONPATH=src python -m pixelpet.cli <subcommand>`.
 - Tests use `unittest` discovery (not `pytest`): `PYTHONPATH=src python -m unittest discover -s tests`.
@@ -11,6 +18,15 @@
 - Multiple backends compose via `CompositeStatusReader` in `daemon.py`; `StatusSnapshot` carries `backend`, `cost`, and `usage` fields threaded through marquee rendering.
 - Pet packs are runtime data, not docs: `assets/pets/<pet_id>/pet.json` must map every required status to real GIF files.
 
+## Display modes and themes
+
+- `config.py` defines `THEMES` in cycling order and `LIVE_THEMES` for animated Codex displays. `scripts/select_display.sh` uses that order for `next`. Update [pixelhelp.txt](pixelhelp.txt) and [README.md](README.md) with new choices.
+- In `pet` mode, `state_reader_for_config` uses the selected assistant backends. Composite selection groups approval and input first, then sorts by update time and status priority.
+- In `rate_limits` mode, static themes read `codex_rate_limits.py` directly. Animated themes read Codex Desktop state plus a separate quota snapshot. `pixelpet status` defaults to pet mode. With explicit rate-limit mode it prints the selected reader's result.
+- `CodexRateLimitReader` scans active and archived rollouts for account token-count events. Display remaining percentages. Keep expired and missing windows distinct from zero remaining. Reset countdowns change independently of new log writes.
+- `rate_limit_display.py` owns static layouts and HAL idle. HAL activity uses the pet marquee. `live_themes.ART` registers compact animations and `detail_themes.PANELS` registers scrolling ones. Keep idle and active paths consistent across all six statuses.
+- Include visible values in render keys and bump the relevant renderer version when artwork changes. Check fit at 0%, 100% and unavailable values on 32×32. Relevant suites include `test_rate_limits.py`, `test_schedule.py` and `test_hot_reload.py`.
+
 ## Backend/config traps
 - CLI `--assistant-backend` only accepts `codex_desktop`, `opencode_cli`, or `vscode_copilot`.
 - Config parser accepts aliases (`opencode` / `codex` / `vscode`) and normalizes them; CLI does not.
@@ -21,6 +37,8 @@
 - `vscode_copilot` token usage sums `promptTokens` + `completionTokens` per request from the `chatSessions` / `emptyWindowChatSessions` mutation logs via `session_tokens`; legacy transcripts and `session-store.db` carry no usage. Requires correct `_set_path` replay (int keys into `requests` list).
 
 ## Playback/hot-reload quirks
+- `cli.run_with_hot_reload` watches the config stamp and rechecks automatic profiles on minute changes. `scheduled_display` chooses the most recent local start, wrapping across midnight. CLI overrides are reapplied after reload. Restart the running daemon for Python edits.
+- `daemon.py` distinguishes static screens from animation playback. Static screens send only changed renders. A device switch connects the new panel before blanking the old panel.
 - `pixelpet run` hot-reloads config by default; disable with `--no-hot-reload` or `[daemon].hot_reload = false`.
 - `playback` modes are `gif` and `stream`; code default is `gif`.
 - `stream` mode extracts/caches PNG frames under `.pixelpet/render-cache/frames` and requires Pillow.
@@ -28,5 +46,6 @@
 
 ## Scripts and assets
 - Startup scripts use the editable install in `.venv`. See [Quick Start](README.md#quick-start) to rebuild it after a Python upgrade.
-- Start/stop scripts own PID/log lifecycle under `.pixelpet/` and clear stale PID files.
+- `scripts/start_pixelpet.sh` uses `.pixelpet/pixelpet.pid` and `.pixelpet/pixelpet.log`. Check for an existing `com.pixelpet.chatgpt` job before starting another process. `scripts/stop_pixelpet.sh` handles both launch methods.
+- `display_status.py` publishes `.pixelpet/display.status` after a successful tick. It checks the recorded PID when reporting settings. This is a snapshot, not an independent Bluetooth probe.
 - Built-in asset generation rewrites `assets/pets/dino/gifs` and `assets/pets/hal/gifs` via `scripts/generate_builtin_dino.py` and `scripts/generate_builtin_hal.py`.

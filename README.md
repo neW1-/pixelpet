@@ -1,66 +1,32 @@
 # PixelPet
 
-PixelPet is a small Python daemon that shows assistant status on a 32x32 iPixel/MT LED display.
-
-It reads local Codex Desktop or OpenCode CLI state, selects a status, and sends the matching pet GIF to the display with `pypixelcolor`.
-
-The default config lives at `config.toml` next to `pyproject.toml`.
+PixelPet displays assistant activity or Codex quota information on a 32×32 iPixel/MT Bluetooth LED panel. The checked-in [configuration](config.toml) selects rate limits. With no configuration file, the default is pet mode.
 
 ## Quick Start
 
-Generate the built-in Dino assets:
+Run these commands from the repository root with Python 3.11 or newer. The Dino and HAL GIFs are included.
 
 ```bash
-python scripts/generate_builtin_dino.py
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+source .venv/bin/activate
+pixelpet pets validate hal
+pixelpet status
+pixelpet run --mode rate_limits --theme classic --dry-run --once
 ```
 
-Generate the built-in HAL assets:
+For a new machine, run `pixelpet scan` and update `[display.devices]` with the addresses reported locally. Review the backend paths in `config.toml`. Remove machine-specific path overrides to use your own home directory defaults.
+
+Choose one foreground command. Press Ctrl-C to stop it. If a background job already controls the display, stop it first.
 
 ```bash
-python scripts/generate_builtin_hal.py
+pixelpet run --device 1 --mode pet --pet dino
+pixelpet run --device 2 --mode rate_limits --theme terminal
 ```
 
-Run without hardware:
+Use `pixelpet show needs_input --pet hal --dry-run --playback gif` to render a specific pet state. With stream playback, `run --once` sends one frame.
 
-```bash
-PYTHONPATH=src python -m pixelpet.cli run --dry-run
-```
-
-Print the current inferred assistant status once:
-
-```bash
-PYTHONPATH=src python -m pixelpet.cli status
-```
-
-Validate a pet pack:
-
-```bash
-PYTHONPATH=src python -m pixelpet.cli pets validate dino
-```
-
-Run against a display:
-
-```bash
-PYTHONPATH=src python -m pixelpet.cli run --address AA:BB:CC:DD:EE:FF --pet dino
-```
-
-Send one status GIF and exit:
-
-```bash
-PYTHONPATH=src python -m pixelpet.cli run --address AA:BB:CC:DD:EE:FF --pet dino --once
-```
-
-Force a specific status for display testing:
-
-```bash
-PYTHONPATH=src python -m pixelpet.cli show needs_input --address AA:BB:CC:DD:EE:FF --pet dino
-```
-
-Force a status with a marquee message:
-
-```bash
-PYTHONPATH=src python -m pixelpet.cli show working --message "BUILDING HAL MARQUEE" --dry-run
-```
+## Background operation
 
 Start or stop the background daemon with the project script:
 
@@ -111,14 +77,29 @@ pixelpet run --device 1 --mode rate_limits
 pixelpet run --device 2 --mode pet
 ```
 
-On macOS, `bash scripts/select_display.sh 1` or `bash scripts/select_display.sh 2`
-selects the device persistently and starts a background daemon if needed.
-Append a theme name (`classic`, `bars`, `minimal`, `dusk`, `jumbo`, `ember`, `battery`, `orbit`, `hal`, `bot`, `radar`, `peaks`, `lighthouse`, `jelly`, `rocket`, `cat`, `terminal`, `reactor`, or `signal`) to select a
-layout manually. Manual selection lasts until `bash scripts/select_display.sh auto`.
-Automatic mode follows the Mac's local clock and reads device, brightness and
-theme from `[schedule.day]` and `[schedule.night]`. Keep hot reload enabled
-for transitions and live edits. The upper percentage is the short window,
-the lower one is weekly. Each countdown sits under its percentage.
+### macOS shortcuts and scheduling
+
+The [shortcut guide](pixelhelp.txt) lists all 19 themes in cycle order. The aliases are local shell settings. To install them, set `PIXELPET_ROOT` to your checkout in `~/.zshrc` and add the following lines, then open a new shell.
+
+```bash
+PIXELPET_ROOT="$HOME/Documents/ChatGPT/Pixelpet"
+alias pixel1='bash "$PIXELPET_ROOT/scripts/select_display.sh" 1'
+alias pixel2='bash "$PIXELPET_ROOT/scripts/select_display.sh" 2'
+alias pixelauto='bash "$PIXELPET_ROOT/scripts/select_display.sh" auto'
+alias pixelstop='bash "$PIXELPET_ROOT/scripts/stop_pixelpet.sh"'
+alias pixelstatus='"$PIXELPET_ROOT/.venv/bin/python" -m pixelpet.display_status'
+alias pixelhelp='cat "$PIXELPET_ROOT/pixelhelp.txt"'
+```
+
+Use `pixel1 radar` or `pixel2 next` to choose a display and enter manual mode. Both commands update the tracked `config.toml` and start a daemon if needed. Omitting the theme reuses the saved manual theme. `pixelstatus` reports the last settings published by the running daemon.
+
+`pixelauto` resumes the local schedule. The supplied profiles select LED 1 with bars at 35% from 07:00 and LED 2 with minimal at 8% from 22:00. Edit `[schedule.day]` and `[schedule.night]` to change the start times, devices, themes or brightness. Enable hot reload for transitions. A successful handoff blanks the previous display.
+
+The selector reuses the existing job or PID, loads an installed `~/Library/LaunchAgents/com.pixelpet.chatgpt.plist`, or submits a session job logging to `/private/tmp/pixelpet-chatgpt.log`. Login startup requires a separately installed LaunchAgent. Its log paths are in the plist. `pixelstop` stops updates. The panel may retain its last frame.
+
+## Codex rate limits
+
+Static themes show remaining quota and reset times for the short window above the week. Choose `classic`, `dusk`, `minimal`, `bars`, `jumbo`, `ember`, `battery` or `orbit`.
 
 The animated themes follow Codex Desktop. HAL shows remaining percentages
 beside its eye, with H for the short window and W for the week. In `bot`,
@@ -131,39 +112,22 @@ The artwork changes for idle and active turns. A question mark signals an
 approval, an exclamation mark requests input, X indicates failure and OK
 marks completion.
 
-The rate-limit mode displays the percentage **remaining** in the Codex hourly
-and weekly quotas, with a color-coded bar for each. The hourly label follows
-the actual window reported by Codex (for example, `5H`). It refreshes when Codex
-records updated account limits in local rollout logs. The row marked `R` under
-each percentage counts down to the next reset, updating every minute (for
-example, `2H05M` or `6D03:05` for days, hours and minutes). Unavailable limits
-and windows whose last reported reset time has passed are displayed as `--%`
-until Codex reports a new value. The countdown shows `NOW` once the reported
-reset time is reached.
+PixelPet reads the latest account limits from local Codex rollout logs. The short window follows the reported duration, often five hours. A timer such as `6D03:05` means six days, three hours and five minutes. After a reset, the timer shows `NOW` and the percentage is unavailable until a fresh report arrives. Dashes indicate missing data.
 
-To inspect both values without connecting to a display:
+`pixelpet status` prints assistant activity. With `status --mode rate_limits`, static themes print percentages and timers while animated themes report Codex activity. To inspect quotas regardless of the selected theme, use this command from the activated environment.
 
 ```bash
-pixelpet status --mode rate_limits
+python -c 'from pixelpet.config import load_config; from pixelpet.codex_rate_limits import CodexRateLimitReader; print(CodexRateLimitReader(load_config().codex_home).current_status().reason)'
 ```
 
-The recommended playback mode is `playback = "gif"`. PixelPet keeps marquee
-GIFs small with `scroll_step_px` and `max_frames`, because very long GIFs can be
-slow or unreliable on the display. Generated GIFs also end with a few clean
-marquee-lane frames, so hardware that holds the final frame does not freeze on
-partial text. `replay_gifs = true` re-sends an unchanged GIF after that GIF's own
-duration elapses. `playback = "stream"` is available as a debugging fallback,
-but it sends a full PNG per frame over BLE and is slow.
+## Playback and pet marquee
 
-Marquee sources in `config.toml`:
+Static themes send a new image when the visible values change. The supplied configuration streams PNG frames for animations. GIF playback sends the entire animation in one transfer.
+
+For GIF playback, `replay_gifs = true` resends an unchanged animation after its duration. Tune `scroll_step_px` and `max_frames` to limit marquee size. Choose a single source (`thread_title`, `reason`, `activity`, `status` or `thread_id`) or combine them as follows.
 
 ```toml
-source = "thread_title" # active assistant thread/session title
-source = "reason"       # status reason, such as approval/input text
-source = "activity"     # compact activity, such as RUNNING TESTS or PATCHING
-source = "status"       # short labels like WORK, INPUT, APPROVE
-source = "thread_id"    # short active thread id
-
+[marquee]
 source = "rotate"
 sources = ["status", "activity", "thread_title"]
 separator = " / "
@@ -179,12 +143,12 @@ badge_patterns = true
 
 With `badge_patterns = true`, PixelPet redraws the upper-left badge at runtime:
 orange blinks for approval, blue pulses for input, red flashes for failed/offline,
-gone to green on done. While working, the badge color follows the active agent:
+green on done. While working, the badge color follows the active agent:
 blue for `vscode_copilot`, red for `codex_desktop`, orange for `opencode_cli`.
 
 ### Cost / token overlay
 
-The bottom of the marquee shows usage for the active agent under `show_cost = true`:
+In pet mode, the column below the badge shows session usage for the active agent under `show_cost = true`:
 
 - `opencode_cli` shows a dollar `cost` (e.g. `0.42` → `0` / `42`).
 - `codex_desktop` shows raw token count from the Codex `threads.tokens_used`
@@ -196,33 +160,11 @@ The bottom of the marquee shows usage for the active agent under `show_cost = tr
 Overlay values are folded into the rendered GIF cache key, so a new cost or token
 count re-renders instead of replaying a stale GIF.
 
-## Cost / Usage Display
-
-A 2-line slot below the badge (x=0, y1=10, y2=16) shows per-session usage:
-
-| Backend | Line 1 | Line 2 | Example |
-|---------|--------|--------|---------|
-| OpenCode | Dollars | Cents | `12` / `34` ($12.34) |
-| Codex | Mantissa | Unit | `1.5` / `M` (1.5M tokens) |
-| VS Code Copilot | Mantissa | Unit | `21` / `K` (21K tokens) |
-
-Token abbreviation:
-
-| tokens_used | Line 1 | Line 2 |
-|-------------|--------|--------|
-| 0–999 | `###` | ` ` |
-| 1K–9,999 | `#.#` | `K` |
-| 10K–999K | `###` | `K` |
-| 1M–9.9M | `#.#` | `M` |
-| 10M+ | `###` | `M` |
-
-Controlled by `show_cost` under `[marquee]` (default `true`). The display
-disappears when the value is zero or unavailable.
-
 ## Assistant Backends
 
-PixelPet supports three assistant state backends:
+Pet mode accepts these backends.
 
+- `codex_desktop` reads local thread metadata, rollout events and approval logs.
 - `opencode_cli`: reads the local OpenCode SQLite database directly, across all unarchived OpenCode sessions.
 - `vscode_copilot`: reads VS Code Copilot agent-mode session state. VS Code
   stores live sessions in `workspaceStorage/<hash>/chatSessions/*.jsonl`
@@ -232,44 +174,21 @@ PixelPet supports three assistant state backends:
   are read under the VS Code user data directory, enriched with session metadata
   from `globalStorage/github.copilot-chat/session-store.db`.
 
-Select the backend in `config.toml`. `backend` accepts one name or a list to
-watch several at once (the most recently active session wins):
+Set `backend` to one quoted name or a list. When watching several backends, pending approval and input requests take precedence. Within each group, the most recent update wins, with status priority breaking ties.
 
 ```toml
 [assistant]
-backend = "codex_desktop"   # single: codex_desktop | opencode_cli | vscode_copilot
-# or watch several backends at once:
 backend = ["codex_desktop", "opencode_cli", "vscode_copilot"]
-```
 
 [codex]
-home = "/Users/martin/.codex"
+home = "~/.codex"
 
 [opencode]
-db_path = "/Users/martin/.local/share/opencode/opencode.db"
+db_path = "~/.local/share/opencode/opencode.db"
 
 [vscode]
-user_dir = "/Users/martin/Library/Application Support/Code"
+user_dir = "~/Library/Application Support/Code"
 ```
-
-### Dual backend (cycles between both)
-
-```toml
-[assistant]
-backend = ["codex_desktop", "opencode_cli"]
-
-[codex]
-home = "/Users/martin/.codex"
-
-[opencode]
-db_path = "/Users/martin/.local/share/opencode/opencode.db"
-```
-
-With dual backends, the pet polls both each tick and shows whichever has the
-most active status (highest priority, then most recent).
-
-TOML string values must be quoted. Use `backend = "opencode_cli"`, not
-`backend = opencode_cli`.
 
 `vscode_copilot` uses the platform VS Code user data dir by default (`Code`,
 `Code - Insiders`, or `VSCodium`), which `[vscode] user_dir` overrides. Status
@@ -298,4 +217,4 @@ OpenCode status mapping uses the existing PixelPet states:
 - assistant error or abort -> `failed_offline`
 - no active or recent session -> `idle`
 
-See [plan.md](/Users/martin/Documents/PixelPet/plan.md) for the design details.
+See [AGENTS.md](AGENTS.md) for implementation guidance, [ideas.md](ideas.md) for the backlog and [plan.md](plan.md) for the original design.

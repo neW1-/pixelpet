@@ -2,11 +2,15 @@
 
 ## Implemented Now
 
+- Codex limits, reset countdowns and animated activity themes.
+- Manual display switching, theme cycling and local day/night device, brightness and theme schedules.
+- Shell shortcuts and display status reporting.
+
 - Better activity labels.
 - Configurable rotate separator and per-source character limits.
 - Visual notification patterns.
 - Hot config reload.
-- Assistant backend selection with `codex_desktop` and `opencode_cli`.
+- Assistant backend selection with `codex_desktop`, `opencode_cli` and `vscode_copilot`.
 - Passive OpenCode CLI status reading from the local OpenCode SQLite database.
 - Startup script health check that removes stale PID files and prints the failed launch log output.
 
@@ -50,7 +54,6 @@ These improve the amount of useful assistant detail shown on the 32x32 display w
 
 ### Display / Marquee
 
-- Day/night brightness schedule: auto-dim display based on time.
 - Per-status brightness: different brightness per status (bright for `permission_required`, dim for `idle`).
 - Screen dimmer: blank display after N idle minutes.
 - Color themes: configurable marquee/badge colors.
