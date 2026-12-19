@@ -14,7 +14,7 @@
 
 ## Architecture that affects edits
 - Single package: `src/pixelpet`; console entrypoint is `pixelpet.cli:main` in `pyproject.toml`.
-- Runtime flow: `src/pixelpet/cli.py` -> `src/pixelpet/daemon.py` -> backend reader (`codex_state.py` / `opencode_state.py` / `vscode_state.py`) -> display driver.
+- Runtime flow: `src/pixelpet/cli.py` -> `src/pixelpet/daemon.py` -> backend reader (`codex_state.py` / `opencode_state.py` / `vscode_state.py` / `claude_state.py`) -> display driver.
 - Multiple backends compose via `CompositeStatusReader` in `daemon.py`; `StatusSnapshot` carries `backend`, `cost`, and `usage` fields threaded through marquee rendering.
 - Pet packs are runtime data, not docs: `assets/pets/<pet_id>/pet.json` must map every required status to real GIF files.
 
@@ -22,19 +22,21 @@
 
 - `config.py` defines `THEMES` in cycling order and `LIVE_THEMES` for animated Codex displays. `scripts/select_display.sh` uses that order for `next`. Update [pixelhelp.txt](pixelhelp.txt) and [README.md](README.md) with new choices.
 - In `pet` mode, `state_reader_for_config` uses the selected assistant backends. Composite selection groups approval and input first, then sorts by update time and status priority.
-- In `rate_limits` mode, static themes read `codex_rate_limits.py` directly. Animated themes read Codex Desktop state plus a separate quota snapshot. `pixelpet status` defaults to pet mode. With explicit rate-limit mode it prints the selected reader's result.
-- `CodexRateLimitReader` scans active and archived rollouts for account token-count events. Display remaining percentages. Keep expired and missing windows distinct from zero remaining. Reset countdowns change independently of new log writes.
-- `rate_limit_display.py` owns static layouts and HAL idle. HAL activity uses the pet marquee. `live_themes.ART` registers compact animations and `detail_themes.PANELS` registers scrolling ones. Keep idle and active paths consistent across all six statuses.
+- In `rate_limits` mode, `[limits] backend` selects Codex or Claude. Static themes read `codex_rate_limits.py` or `claude_rate_limits.py` directly. Animated themes read the same assistant's state plus a separate quota snapshot. `pixelpet status` defaults to pet mode. With explicit rate-limit mode it prints the selected reader's result.
+- `CodexRateLimitReader` scans active and archived rollouts for account token-count events. Codex displays remaining percentages and Claude displays used ones: render `RateLimits.short_shown` / `weekly_shown`, and use `*_remaining` only for warning colors. Keep expired and missing windows distinct from zero remaining. Reset countdowns change independently of new log writes.
+- `rate_limit_display.py` owns static layouts and HAL idle. HAL activity uses the pet marquee. `live_themes.ART` registers compact animations and `detail_themes.PANELS` registers scrolling ones. `wide_themes.py` lays both out on 64×16 panels, so new artwork also needs an entry there. Keep idle and active paths consistent across all six statuses.
 - Include visible values in render keys and bump the relevant renderer version when artwork changes. Check fit at 0%, 100% and unavailable values on 32×32. Relevant suites include `test_rate_limits.py`, `test_schedule.py` and `test_hot_reload.py`.
 
 ## Backend/config traps
-- CLI `--assistant-backend` only accepts `codex_desktop`, `opencode_cli`, or `vscode_copilot`.
-- Config parser accepts aliases (`opencode` / `codex` / `vscode`) and normalizes them; CLI does not.
+- CLI `--assistant-backend` only accepts `codex_desktop`, `opencode_cli`, `vscode_copilot`, or `claude_code`.
+- Config parser accepts aliases (`opencode` / `codex` / `vscode` / `claude`) and normalizes them; CLI does not.
 - Default config path is repo-root `config.toml`; missing file falls back to `RuntimeConfig` defaults.
 - TOML strings must be quoted (`backend = "opencode_cli"`); unquoted values fail parsing.
 - `vscode_copilot` reads three VS Code session sources: `*/GitHub.copilot-chat/transcripts/*.jsonl`, `*/chatSessions/*.jsonl`, and `globalStorage/emptyWindowChatSessions/*.jsonl`; each is parsed differently (`read_jsonl_tail` events vs. `{"kind":N,"k":[...],"v":...}` mutation ops via `read_copilot_session_state`).
 - Codex token usage comes from the `threads.tokens_used` column; codex dollar cost is extracted from rollout events (may be `None`).
 - `vscode_copilot` token usage sums `promptTokens` + `completionTokens` per request from the `chatSessions` / `emptyWindowChatSessions` mutation logs via `session_tokens`; legacy transcripts and `session-store.db` carry no usage. Requires correct `_set_path` replay (int keys into `requests` list).
+
+- `claude_code` depends on undocumented Claude Code files: `sessions/<pid>.json` (`status` is `busy`, `idle` or `waiting`, with `waitingFor`), `projects/*/<sessionId>.jsonl`, and `cachedUsageUtilization` in `.claude.json`. Assistant events repeat their usage, so tokens are counted once per message ID.
 
 ## Playback/hot-reload quirks
 - `cli.run_with_hot_reload` watches the config stamp and rechecks automatic profiles on minute changes. `scheduled_display` chooses the most recent local start, wrapping across midnight. CLI overrides are reapplied after reload. Restart the running daemon for Python edits.

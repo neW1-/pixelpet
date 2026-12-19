@@ -9,6 +9,7 @@ from pathlib import Path
 from .assistant_state import StatusSnapshot
 from .config import (
     ASSISTANT_BACKENDS,
+    LIMITS_BACKENDS,
     THEMES,
     ConfigError,
     RuntimeConfig,
@@ -59,7 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--pet", dest="pet_id", help="Pet id to use.")
     run.add_argument("--assets-dir", type=Path, help="Directory containing pet packs.")
     run.add_argument("--assistant-backend", action="append", choices=ASSISTANT_BACKENDS, help="Assistant backend(s) to watch; repeat for multiple.")
+    run.add_argument("--limits-backend", choices=LIMITS_BACKENDS, help="Assistant shown in rate-limit mode.")
     run.add_argument("--codex-home", type=Path, help="Codex home directory.")
+    run.add_argument("--claude-home", type=Path, help="Claude Code config directory.")
     run.add_argument("--opencode-db-path", type=Path, help="OpenCode SQLite database path.")
     run.add_argument("--vscode-user-dir", type=Path, help="VS Code user data directory.")
     run.add_argument("--poll-seconds", type=float, help="Polling interval.")
@@ -73,7 +76,9 @@ def build_parser() -> argparse.ArgumentParser:
     status = subparsers.add_parser("status", help="Print the current inferred assistant status once.")
     add_common_config_flags(status)
     status.add_argument("--assistant-backend", action="append", choices=ASSISTANT_BACKENDS, help="Assistant backend(s) to watch; repeat for multiple.")
+    status.add_argument("--limits-backend", choices=LIMITS_BACKENDS, help="Assistant shown in rate-limit mode.")
     status.add_argument("--codex-home", type=Path, help="Codex home directory.")
+    status.add_argument("--claude-home", type=Path, help="Claude Code config directory.")
     status.add_argument("--opencode-db-path", type=Path, help="OpenCode SQLite database path.")
     status.add_argument("--vscode-user-dir", type=Path, help="VS Code user data directory.")
     status.add_argument("--done-timeout-seconds", type=float, help="How long done stays visible.")
@@ -345,7 +350,9 @@ def _config_from_args(args: argparse.Namespace) -> RuntimeConfig:
         "pet_id": getattr(args, "pet_id", None),
         "assets_dir": getattr(args, "assets_dir", None),
         "assistant_backends": _assistant_backends_override(args),
+        "limits_backend": getattr(args, "limits_backend", None),
         "codex_home": getattr(args, "codex_home", None),
+        "claude_home": getattr(args, "claude_home", None),
         "opencode_db_path": getattr(args, "opencode_db_path", None),
         "vscode_user_dir": getattr(args, "vscode_user_dir", None),
         "poll_seconds": getattr(args, "poll_seconds", None),

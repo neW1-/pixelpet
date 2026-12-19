@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Protocol
 
 from .assistant_state import RateLimits, StatusReader, StatusSnapshot
+from .claude_rate_limits import ClaudeRateLimitReader
+from .claude_state import ClaudeStateReader
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
 from .config import LIVE_THEMES, DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
@@ -22,6 +24,7 @@ from .rate_limit_display import render_rate_limits
 from .status import Status, status_priority
 from .vscode_state import VscodeStateReader
 from .wide_display import render_wide_pet
+from .wide_themes import WIDE_THEMES, render_wide_theme
 
 
 class Display(Protocol):
@@ -54,7 +57,7 @@ class PixelPetDaemon:
     stream_sequence: FrameSequence | None = None
     stream_render_key: str | None = None
     stream_frame_index: int = 0
-    limit_reader: CodexRateLimitReader | None = None
+    limit_reader: StatusReader | None = None
 
     @classmethod
     def from_config(cls, config: RuntimeConfig, pet: PetPack) -> "PixelPetDaemon":
@@ -113,6 +116,8 @@ class PixelPetDaemon:
         self.config = config
         self.pet = pet
         self.state_reader = next_reader
+        if reader_changed:
+            self.limit_reader = None
         self.display = next_display
         self.current_rendered = None
         if display_changed or playback_changed:
@@ -203,10 +208,13 @@ class PixelPetDaemon:
                 snapshot.rate_limits or RateLimits(), self.config.marquee.cache_dir, self.config.theme, size=size
             )
         if self.config.display_mode == "rate_limits":
-            if self.limit_reader is None or self.limit_reader.codex_home != self.config.codex_home:
-                self.limit_reader = CodexRateLimitReader(self.config.codex_home)
+            if self.limit_reader is None:
+                self.limit_reader = limit_reader_for_config(self.config)
             limits = self.limit_reader.current_status().rate_limits or RateLimits()
-            if size != WIDE_SIZE:
+            if size == WIDE_SIZE:
+                if self.config.theme in WIDE_THEMES:
+                    return render_wide_theme(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
+            else:
                 if self.config.theme in PANELS:
                     return render_panel(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
                 if snapshot.status == Status.IDLE:
@@ -281,14 +289,22 @@ def build_state_reader(backend: str, config: RuntimeConfig) -> StatusReader:
             done_timeout_seconds=config.done_timeout_seconds,
             active_window_seconds=config.active_window_seconds,
         )
+    if backend == "claude_code":
+        return ClaudeStateReader(config.claude_home, done_timeout_seconds=config.done_timeout_seconds)
     raise ValueError(f"Unknown assistant backend: {backend!r}")
+
+
+def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
+    if config.limits_backend == "claude_code":
+        return ClaudeRateLimitReader(config.claude_home)
+    return CodexRateLimitReader(config.codex_home)
 
 
 def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
-        return build_state_reader("codex_desktop", config)
+        return build_state_reader(config.limits_backend, config)
     if config.display_mode == "rate_limits":
-        return CodexRateLimitReader(config.codex_home)
+        return limit_reader_for_config(config)
     readers: list[tuple[str, StatusReader]] = [
         (backend, build_state_reader(backend, config))
         for backend in config.assistant_backends
@@ -320,7 +336,9 @@ def reader_signature(config: RuntimeConfig) -> tuple:
         config.theme in LIVE_THEMES,
         config.display_mode,
         config.assistant_backends,
+        config.limits_backend,
         config.codex_home,
+        config.claude_home,
         config.opencode_db_path,
         config.vscode_user_dir,
         config.done_timeout_seconds,

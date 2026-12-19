@@ -35,6 +35,7 @@ BADGE_ORANGE = (255, 145, 35)
 BADGE_ORANGE_DIM = (72, 34, 10)
 BADGE_RED = (226, 20, 32)
 BADGE_RED_DIM = (72, 6, 10)
+BADGE_CLAUDE = (217, 90, 50)
 BADGE_GREEN = (74, 220, 106)
 BADGE_GREEN_DIM = (22, 74, 34)
 
@@ -203,7 +204,7 @@ def render_key(
             cost_part,
             backend or "any",
             usage_part,
-            f"limits-v2:{limits.short_remaining}:{limits.weekly_remaining}" if limits else "",
+            f"limits-v2:{limits.short_shown}:{limits.weekly_shown}" if limits else "",
         ]
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
@@ -384,6 +385,8 @@ def working_badge_colors(backend: str | None) -> tuple[tuple[int, int, int], tup
         return BADGE_RED, BADGE_RED
     if backend == "opencode":
         return BADGE_ORANGE, BADGE_ORANGE
+    if backend == "claude":
+        return BADGE_CLAUDE, BADGE_CLAUDE
     return BADGE_BLUE, BADGE_BLUE
 
 
@@ -519,8 +522,8 @@ def draw_limit_column(draw, limits: RateLimits) -> None:
     # HAL leaves seven columns below its badge. At 100, borrow two pixels from the outer rim.
     draw.rectangle((0, 10, 6, 31), fill=BADGE_BLACK)
     for y, label, value, color in (
-        (10, "H", limits.short_remaining, (255, 166, 68)),
-        (21, "W", limits.weekly_remaining, (70, 207, 204)),
+        (10, "H", limits.short_shown, (255, 166, 68)),
+        (21, "W", limits.weekly_shown, (70, 207, 204)),
     ):
         glyph = ("101", "111", "101", "101") if label == "H" else ("10001", "10101", "10101", "01010")
         for row, pattern in enumerate(glyph):

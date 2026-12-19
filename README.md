@@ -1,6 +1,6 @@
 # PixelPet
 
-PixelPet displays assistant activity or Codex quota information on 32×32 and 64×16 iPixel/MT Bluetooth LED panels. The checked-in [configuration](config.toml) selects rate limits. With no configuration file, the default is pet mode.
+PixelPet displays assistant activity or Codex and Claude quota information on 32×32 and 64×16 iPixel/MT Bluetooth LED panels. The checked-in [configuration](config.toml) selects rate limits. With no configuration file, the default is pet mode.
 
 ## Quick Start
 
@@ -86,8 +86,9 @@ profiles can also select a specific panel.
 PixelPet reads the panel dimensions at connection. On the 64×16 display,
 `pixelpet run --mode pet` uses the wide pet layout.
 `pixelpet run --mode rate_limits --theme bars` shows side-by-side quota
-panels. Animated quota themes on the wide display share a layout with the
-selected pet, assistant status, and both percentages.
+panels. Animated quota themes place their artwork on the left, with the
+activity or status above both percentages on the right. The `hal` theme uses
+the selected pet with the assistant status and both percentages.
 
 ### macOS shortcuts and scheduling
 
@@ -132,6 +133,26 @@ PixelPet reads the latest account limits from local Codex rollout logs. The shor
 python -c 'from pixelpet.config import load_config; from pixelpet.codex_rate_limits import CodexRateLimitReader; print(CodexRateLimitReader(load_config().codex_home).current_status().reason)'
 ```
 
+## Claude rate limits
+
+Every theme can follow Claude Code instead of Codex. Static themes show the
+5-hour and weekly plan limits, and animated themes also follow Claude's status,
+activity and session title. Percentages and gauges show quota used, matching
+Claude Code's `/usage`. Codex themes show quota left.
+
+```toml
+[limits]
+backend = "claude_code" # codex_desktop | claude_code
+
+[claude]
+home = "~/.claude"
+```
+
+Use `--limits-backend claude_code` for a temporary override. PixelPet reads the
+usage that Claude Code caches in `~/.claude.json` and makes no network requests.
+The percentages are only as recent as Claude Code's last refresh. After a window
+resets, its percentage shows dashes until Claude Code fetches new usage.
+
 ## Playback and pet marquee
 
 Static themes send a new image when the visible values change. The supplied configuration streams PNG frames for animations. GIF playback sends the entire animation in one transfer.
@@ -156,7 +177,7 @@ badge_patterns = true
 With `badge_patterns = true`, PixelPet redraws the upper-left badge at runtime:
 orange blinks for approval, blue pulses for input, red flashes for failed/offline,
 green on done. While working, the badge color follows the active agent:
-blue for `vscode_copilot`, red for `codex_desktop`, orange for `opencode_cli`.
+blue for `vscode_copilot`, red for `codex_desktop`, orange for `opencode_cli`, terracotta for `claude_code`.
 
 ### Cost / token overlay
 
@@ -168,6 +189,9 @@ In pet mode, the column below the badge shows session usage for the active agent
 - `vscode_copilot` shows the total prompt + completion tokens summed from the
   session request records (`chatSessions` / `emptyWindowChatSessions`), e.g.
   `21,179` → `21` / `K`.
+
+- `claude_code` shows the session's input, cache-write and output tokens. Cache
+  reads and subagent transcripts are excluded.
 
 Overlay values are folded into the rendered GIF cache key, so a new cost or token
 count re-renders instead of replaying a stale GIF.
@@ -189,11 +213,15 @@ Pet mode accepts these backends.
   to `~/.copilot/session-state/<sdkSessionId>/events.jsonl`. Only sessions
   registered with VS Code are included.
 
+- `claude_code`: reads running Claude Code sessions (terminal and IDE) from
+  `~/.claude/sessions/*.json` and their transcripts under `~/.claude/projects`.
+  Requires a Claude Code version that records a `status` in those session files.
+
 Set `backend` to one quoted name or a list. When watching several backends, pending approval and input requests take precedence. Within each group, the most recent update wins, with status priority breaking ties.
 
 ```toml
 [assistant]
-backend = ["codex_desktop", "opencode_cli", "vscode_copilot"]
+backend = ["codex_desktop", "opencode_cli", "vscode_copilot", "claude_code"]
 
 [codex]
 home = "~/.codex"
