@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+from pixelpet.cli import build_parser, run_with_hot_reload
+from pixelpet.config import load_config
+from pixelpet.daemon import PixelPetDaemon
+from pixelpet.led_driver import DisplayConnectionError, PixelDisplay
+from pixelpet.pet_pack import load_pet
+
+
+class StopLoop(Exception):
+    pass
+
+
+def client(**effects) -> Mock:
+    mock = Mock(connect=AsyncMock(), disconnect=AsyncMock(), set_brightness=AsyncMock(), send_image=AsyncMock())
+    mock.get_device_info.return_value = Mock(width=64, height=16)
+    for name, effect in effects.items():
+        getattr(mock, name).side_effect = effect
+    return mock
+
+
+class ReconnectTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "config.toml"
+        self.write("ONE")
+
+    def write(self, address: str) -> None:
+        cache = self.path.parent / "cache"
+        self.path.write_text(
+            f'[display]\naddress = "{address}"\nmode = "rate_limits"\ntheme = "bars"\nplayback = "stream"\n'
+            f'[codex]\nhome = "{self.path.parent}"\n[marquee]\ncache_dir = "{cache}"\n'
+        )
+
+    def run_loop(self, clients: list[Mock], sleeps: int, on_sleep=lambda count: None) -> tuple[list[float], str, Mock]:
+        delays: list[float] = []
+
+        async def sleep(delay: float) -> None:
+            delays.append(delay)
+            on_sleep(len(delays))
+            if len(delays) == sleeps:
+                raise StopLoop
+
+        config = load_config(self.path)
+        daemon = PixelPetDaemon.from_config(config, load_pet(config.pet_id, config.assets_dir))
+        args = build_parser().parse_args(["run", "--config", str(self.path)])
+        output = io.StringIO()
+        with (
+            patch("pypixelcolor.AsyncClient", side_effect=clients) as connect,
+            patch("pixelpet.cli.asyncio.sleep", sleep),
+            contextlib.redirect_stdout(output),
+            self.assertRaises(StopLoop),
+        ):
+            asyncio.run(run_with_hot_reload(args, daemon))
+        return delays, output.getvalue(), connect
+
+    def test_resends_a_static_screen_after_the_link_drops(self) -> None:
+        dropped = client(send_image=[OSError("link lost")], disconnect=OSError("already gone"))
+        restored = client()
+        delays, output, _ = self.run_loop([dropped, restored], 3)
+        self.assertEqual(delays, [1, 3.0, 3.0])
+        restored.send_image.assert_awaited_once()
+        self.assertEqual(output.count("link lost"), 1)
+        self.assertIn("Display reconnected.", output)
+
+    def test_waits_for_an_absent_panel_with_growing_delays(self) -> None:
+        absent = [client(connect=OSError("not found")) for _ in range(7)]
+        delays, output, _ = self.run_loop(absent, 7)
+        self.assertEqual(delays, [1, 2, 4, 8, 16, 30, 30])
+        self.assertEqual(output.count("not found"), 1)
+        for attempt in absent:
+            attempt.disconnect.assert_awaited_once()
+
+    def test_config_edit_during_an_outage_selects_the_new_panel(self) -> None:
+        clients = [client(connect=OSError("not found")), client()]
+        _, _, connect = self.run_loop(clients, 2, lambda count: self.write("OTHER") if count == 1 else None)
+        self.assertEqual([call.args[0] for call in connect.call_args_list], ["ONE", "OTHER"])
+
+    def test_stalled_transfer_times_out(self) -> None:
+        async def stall(*args, **kwargs) -> None:
+            await asyncio.Event().wait()
+
+        display = PixelDisplay("ONE")
+        with (
+            patch("pypixelcolor.AsyncClient", return_value=client(send_image=stall)),
+            patch("pixelpet.led_driver.IMAGE_TIMEOUT", 0.01),
+            self.assertRaisesRegex(DisplayConnectionError, "TimeoutError"),
+        ):
+            asyncio.run(display.show_image(self.path))
+
+
+if __name__ == "__main__":
+    unittest.main()

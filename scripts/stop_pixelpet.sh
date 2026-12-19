@@ -7,6 +7,11 @@ PID_FILE="${PIXELPET_PID_FILE:-"$RUN_DIR/pixelpet.pid"}"
 
 if launchctl list com.pixelpet.chatgpt >/dev/null 2>&1; then
   launchctl remove com.pixelpet.chatgpt
+  # Removal is asynchronous, and starting again too early would fail.
+  for _ in {1..40}; do
+    launchctl list com.pixelpet.chatgpt >/dev/null 2>&1 || break
+    sleep 0.25
+  done
   echo "PixelPet background job stopped."
   if [[ ! -f "$PID_FILE" ]]; then
     exit 0

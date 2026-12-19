@@ -54,6 +54,23 @@ python3 -m venv --clear .venv
 The daemon hot-reloads `config.toml` by default while `pixelpet run` is active.
 Use `hot_reload = false` under `[daemon]` or pass `--no-hot-reload` to disable it.
 
+If the Bluetooth link drops or the panel is off, the daemon keeps retrying, at
+most 30 seconds apart, and resumes when the panel is back.
+
+### Start at login
+
+On macOS, install PixelPet as a login item:
+
+```bash
+bash scripts/login_item.sh install
+bash scripts/login_item.sh uninstall
+```
+
+Allow Bluetooth for PixelPet when macOS asks. The permission belongs to a small
+launcher app built under `.pixelpet/`, which needs Apple's Command Line Tools.
+The start and stop scripts keep working. After a stop, PixelPet starts again at
+the next login.
+
 ### Select a display and display mode
 
 Choose a saved Bluetooth device and the screen content in `config.toml`:
@@ -108,7 +125,7 @@ Use `pixel1 radar` or `pixel2 next` to choose a display and enter manual mode. B
 
 `pixelauto` resumes the local schedule. The supplied profiles select LED 1 with bars at 35% from 07:00 and LED 2 with minimal at 8% from 22:00. Edit `[schedule.day]` and `[schedule.night]` to change the start times, devices, themes or brightness. Enable hot reload for transitions. A successful handoff blanks the previous display.
 
-The selector reuses the existing job or PID, loads an installed `~/Library/LaunchAgents/com.pixelpet.chatgpt.plist`, or submits a session job logging to `/private/tmp/pixelpet-chatgpt.log`. Login startup requires a separately installed LaunchAgent. Its log paths are in the plist. `pixelstop` stops updates. The panel may retain its last frame.
+The selector reuses the existing job or PID, loads an installed `~/Library/LaunchAgents/com.pixelpet.chatgpt.plist`, or submits a session job logging to `/private/tmp/pixelpet-chatgpt.log`. Login startup requires `scripts/login_item.sh install`. Its log paths are in the plist. `pixelstop` stops updates. The panel may retain its last frame.
 
 ## Codex rate limits
 

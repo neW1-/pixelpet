@@ -21,12 +21,14 @@ from .config import (
 )
 from .daemon import PixelPetDaemon, display_for_config, state_reader_for_config
 from .display_status import publish
-from .led_driver import WIDE_SIZE, DisplayError, PixelDisplay
+from .led_driver import WIDE_SIZE, DisplayConnectionError, DisplayError, PixelDisplay
 from .marquee import RenderedGif, render_status_gif
 from .pet_pack import PetPackError, create_pet_pack, list_pets, load_pet
 from .playback import gif_frame_sequence
 from .status import REQUIRED_STATUSES, Status
 from .wide_display import render_wide_pet
+
+MAX_RECONNECT_SECONDS = 30
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -157,24 +159,37 @@ async def run_with_hot_reload(args: argparse.Namespace, daemon: PixelPetDaemon) 
     config_stamp = file_stamp(config_path)
     last_minute = int(time.time() // 60)
     reported = None
+    failures = 0
 
-    await daemon.display.connect()
     try:
         while True:
-            await daemon.tick()
-            if daemon.config != reported and not daemon.config.dry_run:
+            try:
+                await daemon.display.connect()
+                await daemon.tick()
+            except DisplayConnectionError as exc:
+                if not failures:
+                    print(f"{exc}; reconnecting when the display is available", flush=True)
+                await daemon.drop_connection()
+                delay = min(MAX_RECONNECT_SECONDS, 2 ** min(failures, 10))
+                failures += 1
+            else:
+                if failures:
+                    print("Display reconnected.", flush=True)
+                failures = 0
+                delay = daemon.sleep_seconds()
+            if not failures and daemon.config != reported and not daemon.config.dry_run:
                 try:
                     publish(config_path, daemon.config)
                 except (OSError, ValueError) as exc:
                     print(f"Could not save display status: {exc}", flush=True)
                 reported = daemon.config
-            await asyncio.sleep(daemon.sleep_seconds())
+            await asyncio.sleep(delay)
             minute = int(time.time() // 60)
             check_schedule = daemon.config.automatic and minute != last_minute
             last_minute = minute
             if daemon.config.hot_reload:
                 config_stamp = await reload_config_if_changed(
-                    args, daemon, config_path, config_stamp, check_schedule=check_schedule
+                    args, daemon, config_path, config_stamp, check_schedule=check_schedule, connected=not failures
                 )
     finally:
         await daemon.display.disconnect()
@@ -187,6 +202,7 @@ async def reload_config_if_changed(
     last_stamp: tuple[int, int] | None,
     *,
     check_schedule: bool = False,
+    connected: bool = True,
 ) -> tuple[int, int] | None:
     current_stamp = file_stamp(config_path)
     if current_stamp == last_stamp and not check_schedule:
@@ -202,7 +218,7 @@ async def reload_config_if_changed(
             return current_stamp
         pet = load_pet(config.pet_id, config.assets_dir)
         pet.validate_or_raise(check_images=True)
-        await daemon.reconfigure(config, pet)
+        await daemon.reconfigure(config, pet, connect=connected)
     except Exception as exc:
         print(f"config reload failed: {exc}", flush=True)
     else:

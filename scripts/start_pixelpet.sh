@@ -9,6 +9,9 @@ STARTUP_WAIT_SECONDS="${PIXELPET_STARTUP_WAIT_SECONDS:-2}"
 
 CONFIG_FILE="${PIXELPET_CONFIG:-"$ROOT_DIR/config.toml"}"
 
+LABEL="com.pixelpet.chatgpt"
+PLIST="${HOME:-}/Library/LaunchAgents/$LABEL.plist"
+
 mkdir -p "$RUN_DIR"
 
 if [[ -f "$PID_FILE" ]]; then
@@ -32,6 +35,16 @@ else
   source "$ROOT_DIR/scripts/check_venv.sh"
   check_pixelpet_venv
   CMD=("$VENV_PYTHON" -m pixelpet.cli)
+  if launchctl list "$LABEL" >/dev/null 2>&1; then
+    echo "PixelPet is already running in the background."
+    exit 0
+  fi
+  if [[ -f "$PLIST" ]] && grep -qF "<string>$ROOT_DIR</string>" "$PLIST"; then
+    launchctl bootstrap "gui/$(id -u)" "$PLIST"
+    echo "PixelPet started as a login item."
+    echo "Log: $LOG_FILE"
+    exit 0
+  fi
 fi
 CMD+=(run --config "$CONFIG_FILE")
 
