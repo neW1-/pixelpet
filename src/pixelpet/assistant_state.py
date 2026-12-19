@@ -20,6 +20,9 @@ class RateLimits:
     short_reset_minutes: int | None = None
     weekly_reset_minutes: int | None = None
 
+    def reset_message(self) -> str:
+        return f"H {format_reset(self.short_reset_minutes)} / W {format_reset(self.weekly_reset_minutes)}"
+
     def summary(self) -> str:
         short = "--" if self.short_remaining is None else str(self.short_remaining)
         weekly = "--" if self.weekly_remaining is None else str(self.weekly_remaining)
