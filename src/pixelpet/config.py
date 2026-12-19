@@ -123,6 +123,7 @@ class RuntimeConfig:
     display_mode: str = "pet"
     theme: str = "classic"
     automatic: bool = False
+    preferred_address: str | None = None
 
 
 def load_config(path: Path | None = None, *, display_device: str | None = None) -> RuntimeConfig:
@@ -148,8 +149,10 @@ def load_config(path: Path | None = None, *, display_device: str | None = None) 
     vscode = _table(data.get("vscode"))
     marquee = _table(data.get("marquee"))
 
+    address, preferred_address = _display_addresses(display, display_device)
     return RuntimeConfig(
-        address=_display_address(display, display_device),
+        address=address,
+        preferred_address=preferred_address,
         brightness=_optional_int(display.get("brightness"), default=20),
         save_slot=_optional_int(display.get("save_slot"), default=None),
         playback=_playback_mode(display.get("playback")),
@@ -190,6 +193,7 @@ assistant_backends=_assistant_backends(assistant.get("backend")),
 def merge_overrides(config: RuntimeConfig, **overrides: Any) -> RuntimeConfig:
     values = {
         "address": config.address,
+        "preferred_address": config.preferred_address,
         "brightness": config.brightness,
         "save_slot": config.save_slot,
         "playback": config.playback,
@@ -308,7 +312,7 @@ def scheduled_display(display: dict[str, object], schedule: dict[str, object], n
         for key in ("device", "brightness", "theme"):
             if key in profile:
                 selected[key] = profile[key]
-        _display_address(selected, None)
+        _display_addresses(selected)
         _theme(selected.get("theme"))
         profiles[start] = selected
 
@@ -325,10 +329,22 @@ def _display_mode(value: object) -> str:
     return mode
 
 
-def _display_address(display: dict[str, object], device_override: str | None) -> str | None:
+def _display_addresses(
+    display: dict[str, object], device_override: str | None = None
+) -> tuple[str | None, str | None]:
     device = device_override or _optional_str(display.get("device"))
     if device is None:
-        return _optional_str(display.get("address"))
+        return _optional_str(display.get("address")), None
+    if device == "auto":
+        preferred = _optional_str(display.get("preferred_device"))
+        fallback = _optional_str(display.get("fallback_device"))
+        if preferred is None or fallback is None:
+            raise ConfigError("Automatic display selection requires preferred_device and fallback_device in [display]")
+        return _named_display_address(display, fallback), _named_display_address(display, preferred)
+    return _named_display_address(display, device), None
+
+
+def _named_display_address(display: dict[str, object], device: str) -> str:
     address = _optional_str(_table(display.get("devices")).get(device))
     if address is None:
         raise ConfigError(f"Display device {device!r} is not configured in [display.devices]")

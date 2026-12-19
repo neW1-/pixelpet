@@ -2,13 +2,13 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 auto | {1|2} [theme|next]" >&2
+  echo "Usage: $0 auto | {1|2|wide} [theme|next]" >&2
   exit 2
 }
 
 case "${1:-}" in
   auto) [[ $# == 1 ]] || usage ;;
-  1|2) [[ $# -le 2 ]] || usage ;;
+  1|2|wide) [[ $# -le 2 ]] || usage ;;
   *) usage ;;
 esac
 

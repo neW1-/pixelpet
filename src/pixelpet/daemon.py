@@ -13,7 +13,7 @@ from .codex_state import CodexStateReader
 from .config import LIVE_THEMES, DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
 from .detail_themes import PANELS, render_panel
 from .live_themes import render_live
-from .led_driver import DryRunDisplay, PixelDisplay
+from .led_driver import SQUARE_SIZE, WIDE_SIZE, DryRunDisplay, PixelDisplay
 from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_status_gif
 from .opencode_state import OpencodeStateReader
 from .pet_pack import PetPack
@@ -21,6 +21,7 @@ from .playback import FrameSequence, gif_frame_sequence
 from .rate_limit_display import render_rate_limits
 from .status import Status, status_priority
 from .vscode_state import VscodeStateReader
+from .wide_display import render_wide_pet
 
 
 class Display(Protocol):
@@ -195,21 +196,23 @@ class PixelPetDaemon:
         return self.config.poll_seconds
 
     def render(self, snapshot: StatusSnapshot) -> RenderedGif:
+        size = getattr(self.display, "size", SQUARE_SIZE)
         limits = None
         if self.static_limits:
             return render_rate_limits(
-                snapshot.rate_limits or RateLimits(), self.config.marquee.cache_dir, self.config.theme
+                snapshot.rate_limits or RateLimits(), self.config.marquee.cache_dir, self.config.theme, size=size
             )
         if self.config.display_mode == "rate_limits":
             if self.limit_reader is None or self.limit_reader.codex_home != self.config.codex_home:
                 self.limit_reader = CodexRateLimitReader(self.config.codex_home)
             limits = self.limit_reader.current_status().rate_limits or RateLimits()
-            if self.config.theme in PANELS:
-                return render_panel(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
-            if snapshot.status == Status.IDLE:
-                return render_rate_limits(limits, self.config.marquee.cache_dir, self.config.theme)
-            if self.config.theme != "hal":
-                return render_live(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
+            if size != WIDE_SIZE:
+                if self.config.theme in PANELS:
+                    return render_panel(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
+                if snapshot.status == Status.IDLE:
+                    return render_rate_limits(limits, self.config.marquee.cache_dir, self.config.theme)
+                if self.config.theme != "hal":
+                    return render_live(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
         marquee_config = effective_marquee_config(self.config.marquee)
         message = marquee_message(
             snapshot,
@@ -218,8 +221,11 @@ class PixelPetDaemon:
             self.config.marquee.per_source_max_chars or self.config.marquee.max_chars,
             self.config.marquee.separator,
         )
+        source = self.pet.gif_for(snapshot.status)
+        if size == WIDE_SIZE:
+            return render_wide_pet(source, snapshot, message, marquee_config, limits)
         return render_status_gif(
-            self.pet.gif_for(snapshot.status),
+            source,
             self.pet.pet_id,
             snapshot.status,
             message,

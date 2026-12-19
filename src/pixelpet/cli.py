@@ -3,8 +3,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import time
+from dataclasses import replace
 from pathlib import Path
 
+from .assistant_state import StatusSnapshot
 from .config import (
     ASSISTANT_BACKENDS,
     THEMES,
@@ -15,13 +17,14 @@ from .config import (
     load_config,
     merge_overrides,
 )
-from .daemon import PixelPetDaemon, state_reader_for_config
+from .daemon import PixelPetDaemon, display_for_config, state_reader_for_config
 from .display_status import publish
-from .led_driver import DisplayError, DryRunDisplay, PixelDisplay
-from .marquee import render_status_gif
+from .led_driver import WIDE_SIZE, DisplayError, PixelDisplay
+from .marquee import RenderedGif, render_status_gif
 from .pet_pack import PetPackError, create_pet_pack, list_pets, load_pet
 from .playback import gif_frame_sequence
 from .status import REQUIRED_STATUSES, Status
+from .wide_display import render_wide_pet
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -128,10 +131,18 @@ def run_daemon(args: argparse.Namespace) -> int:
     pet = load_pet(config.pet_id, config.assets_dir)
     pet.validate_or_raise(check_images=True)
     daemon = PixelPetDaemon.from_config(config, pet)
-    if args.once:
-        asyncio.run(daemon.run_once())
-    else:
-        asyncio.run(run_with_hot_reload(args, daemon))
+
+    async def _run() -> None:
+        preferred = await connect_preferred_display(config)
+        if preferred is not None:
+            daemon.display = preferred
+            daemon.config = replace(config, address=preferred.address)
+        if args.once:
+            await daemon.run_once()
+        else:
+            await run_with_hot_reload(args, daemon)
+
+    asyncio.run(_run())
     return 0
 
 
@@ -177,6 +188,10 @@ async def reload_config_if_changed(
 
     try:
         config = _config_from_args(args)
+        if config.preferred_address and not config.dry_run:
+            address = config.preferred_address
+            if daemon.config.address == address or await display_is_nearby(address):
+                config = replace(config, address=address)
         if config == daemon.config and current_stamp == last_stamp:
             return current_stamp
         pet = load_pet(config.pet_id, config.assets_dir)
@@ -223,28 +238,52 @@ def scan_devices(args: argparse.Namespace) -> int:
     return 0
 
 
+async def display_is_nearby(address: str) -> bool:
+    from bleak import BleakScanner
+    from bleak.exc import BleakError
+
+    try:
+        return await BleakScanner.find_device_by_address(address, timeout=4.0) is not None
+    except (BleakError, OSError, TimeoutError) as exc:
+        print(f"Could not scan for the preferred display: {exc}", flush=True)
+        return False
+
+
+async def connect_preferred_display(config: RuntimeConfig) -> PixelDisplay | None:
+    address = config.preferred_address
+    if config.dry_run or address is None or address == config.address or not await display_is_nearby(address):
+        return None
+
+    display = PixelDisplay(address, brightness=config.brightness, save_slot=config.save_slot)
+    try:
+        await display.connect()
+    except DisplayError as exc:
+        print(f"{exc} Trying the fallback display.", flush=True)
+        return None
+    width, height = display.size
+    print(f"Selected nearby display {address} ({width}x{height})", flush=True)
+    return display
+
+
 def show_explicit_status(args: argparse.Namespace) -> int:
     config = _config_from_args(args)
     pet = load_pet(config.pet_id, config.assets_dir)
     pet.validate_or_raise(check_images=True)
     status = Status(args.status)
-    rendered = render_status_gif(
-        pet.gif_for(status),
-        pet.pet_id,
-        status,
-        args.message,
-        config.marquee,
-    )
+    source = pet.gif_for(status)
 
-    async def _show() -> None:
-        if config.dry_run:
-            display = DryRunDisplay()
-        else:
-            if not config.address:
-                raise DisplayError("Display address is required unless --dry-run is set.")
-            display = PixelDisplay(config.address, brightness=config.brightness, save_slot=config.save_slot)
+    async def _show() -> RenderedGif:
+        if not config.dry_run and not config.address:
+            raise DisplayError("Display address is required unless --dry-run is set.")
+        display = await connect_preferred_display(config) or display_for_config(config)
         await display.connect()
         try:
+            if display.size == WIDE_SIZE:
+                rendered = render_wide_pet(
+                    source, StatusSnapshot(status, "Explicit status"), args.message, config.marquee
+                )
+            else:
+                rendered = render_status_gif(source, pet.pet_id, status, args.message, config.marquee)
             if config.playback == "stream":
                 frames = gif_frame_sequence(rendered.path, rendered.key, config.marquee.cache_dir)
                 for frame in frames.frames:
@@ -252,10 +291,11 @@ def show_explicit_status(args: argparse.Namespace) -> int:
                     await asyncio.sleep(max(0.05, config.stream_frame_ms / 1000))
             else:
                 await display.show_gif(rendered.path)
+            return rendered
         finally:
             await display.disconnect()
 
-    asyncio.run(_show())
+    rendered = asyncio.run(_show())
     print(f"status={status.value} gif={rendered.path}")
     return 0
 
@@ -314,6 +354,8 @@ def _config_from_args(args: argparse.Namespace) -> RuntimeConfig:
         "replay_gifs": False if getattr(args, "no_replay_gifs", False) else None,
         "dry_run": True if getattr(args, "dry_run", False) else None,
     }
+    if overrides["address"] is not None:
+        config = replace(config, preferred_address=None)
     return merge_overrides(config, **overrides)
 
 

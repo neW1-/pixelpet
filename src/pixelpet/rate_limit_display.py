@@ -6,12 +6,19 @@ from pathlib import Path
 from .assistant_state import RateLimits, StatusSnapshot, format_reset
 from .detail_themes import PANELS, render_panel
 from .live_themes import ART, render_live
+from .led_driver import SQUARE_SIZE, WIDE_SIZE
 from .status import Status
 from .config import THEMES, default_assets_dir
 from .marquee import FONT_3X5, RenderedGif, draw_limit_column, draw_text_unclipped, measure_text
 
 
-def render_rate_limits(limits: RateLimits, cache_dir: Path, theme: str = "classic") -> RenderedGif:
+def render_rate_limits(
+    limits: RateLimits,
+    cache_dir: Path,
+    theme: str = "classic",
+    *,
+    size: tuple[int, int] = SQUARE_SIZE,
+) -> RenderedGif:
     from PIL import Image, ImageDraw
 
     message = limits.summary()
@@ -23,14 +30,22 @@ def render_rate_limits(limits: RateLimits, cache_dir: Path, theme: str = "classi
         return render_live(theme, StatusSnapshot(Status.IDLE, "Idle"), limits, cache_dir)
     if theme == "hal":
         return render_hal_idle(limits, cache_dir)
-    key = hashlib.sha256(f"rate-limits-v3|{theme}|{message}".encode()).hexdigest()[:24]
+    cache_id = f"rate-limits-v3|{theme}|{message}"
+    if size == WIDE_SIZE:
+        cache_id += "|64x16"
+    key = hashlib.sha256(cache_id.encode()).hexdigest()[:24]
     output = cache_dir.expanduser() / f"{key}.gif"
     if not output.exists():
         output.parent.mkdir(parents=True, exist_ok=True)
-        image = Image.new("RGB", (32, 32), (0, 0, 0))
+        image = Image.new("RGB", SQUARE_SIZE)
         draw = ImageDraw.Draw(image)
         draw_limit(draw, limits.short_label, limits.short_remaining, limits.short_reset_minutes, 0, theme)
         draw_limit(draw, "WEEK", limits.weekly_remaining, limits.weekly_reset_minutes, 16, theme)
+        if size == WIDE_SIZE:
+            wide = Image.new("RGB", WIDE_SIZE)
+            wide.paste(image.crop((0, 0, 32, 16)), (0, 0))
+            wide.paste(image.crop((0, 16, 32, 32)), (32, 0))
+            image = wide
         image.save(output, duration=1000, loop=0)
     return RenderedGif(output, key, message, 1.0)
 

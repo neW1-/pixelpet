@@ -4,6 +4,9 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+SQUARE_SIZE = (32, 32)
+WIDE_SIZE = (64, 16)
+
 
 class DisplayError(RuntimeError):
     pass
@@ -21,6 +24,7 @@ class PixelDisplay:
         self.brightness = brightness
         self.save_slot = save_slot
         self.allow_non_32 = allow_non_32
+        self.size = SQUARE_SIZE
         self._client: Any | None = None
         self._lock = asyncio.Lock()
 
@@ -37,14 +41,21 @@ class PixelDisplay:
             await client.connect()
         except Exception as exc:
             raise DisplayError(f"Could not connect to display {self.address}: {exc}") from exc
-        info = client.get_device_info()
-        width = int(getattr(info, "width", 0) or 0)
-        height = int(getattr(info, "height", 0) or 0)
-        if not self.allow_non_32 and (width, height) != (32, 32):
+        try:
+            info = client.get_device_info()
+            width = int(getattr(info, "width", 0) or 0)
+            height = int(getattr(info, "height", 0) or 0)
+            if not self.allow_non_32 and (width, height) not in (SQUARE_SIZE, WIDE_SIZE):
+                raise DisplayError(f"Expected a 32x32 or 64x16 display, got {width}x{height}.")
+            if self.brightness is not None:
+                await client.set_brightness(int(self.brightness))
+        except Exception as exc:
             await client.disconnect()
-            raise DisplayError(f"Expected a 32x32 display, got {width}x{height}.")
-        if self.brightness is not None:
-            await client.set_brightness(int(self.brightness))
+            if isinstance(exc, DisplayError):
+                raise
+            raise DisplayError(f"Could not initialize display {self.address}: {exc}") from exc
+        if width > 0 and height > 0:
+            self.size = (width, height)
         self._client = client
 
     async def disconnect(self) -> None:
@@ -56,9 +67,11 @@ class PixelDisplay:
     async def blank(self, cache_dir: Path) -> None:
         from PIL import Image
 
+        await self.connect()
         cache_dir.mkdir(parents=True, exist_ok=True)
-        path = cache_dir / "blank.png"
-        Image.new("RGB", (32, 32), "black").save(path)
+        width, height = self.size
+        path = cache_dir / f"blank-{width}x{height}.png"
+        Image.new("RGB", self.size, "black").save(path)
         await self.show_image(path)
 
     async def show_gif(self, path: Path) -> None:
@@ -89,6 +102,8 @@ class PixelDisplay:
 
 
 class DryRunDisplay:
+    size = SQUARE_SIZE
+
     async def connect(self) -> None:
         return None
 

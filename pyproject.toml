@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pixelpet"
 version = "0.1.0"
-description = "Assistant status pet for 32x32 iPixel LED displays."
+description = "Assistant status pet for 32x32 and 64x16 iPixel LED displays."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

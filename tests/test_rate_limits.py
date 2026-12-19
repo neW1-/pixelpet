@@ -36,6 +36,42 @@ def rate_event(timestamp: int, short: float, weekly: float, *, limit_id: str = "
 
 
 class RateLimitsTest(unittest.TestCase):
+    def test_wide_static_layout_places_quota_windows_side_by_side(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            limits = RateLimits("5H", 50, 100, 125, 8825)
+            square = render_rate_limits(limits, root)
+            wide = render_rate_limits(limits, root, size=(64, 16))
+            self.assertNotEqual(square.key, wide.key)
+            with Image.open(square.path) as source, Image.open(wide.path) as target:
+                source = source.convert("RGB")
+                target = target.convert("RGB")
+                self.assertEqual(target.size, (64, 16))
+                self.assertEqual(target.crop((0, 0, 32, 16)).tobytes(), source.crop((0, 0, 32, 16)).tobytes())
+                self.assertEqual(target.crop((32, 0, 64, 16)).tobytes(), source.crop((0, 16, 32, 32)).tobytes())
+
+    def test_daemon_uses_native_wide_live_quota_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = RuntimeConfig(
+                address="test-address", theme="signal", display_mode="rate_limits",
+                marquee=MarqueeConfig(cache_dir=Path(tmp)),
+            )
+            daemon = PixelPetDaemon.from_config(config, load_pet(config.pet_id, config.assets_dir))
+            daemon.limit_reader = Mock(codex_home=config.codex_home)
+            daemon.limit_reader.current_status.return_value.rate_limits = RateLimits("5H", 100, 81)
+            snapshot = StatusSnapshot(Status.PERMISSION_REQUIRED, "Waiting for approval")
+            square = daemon.render(snapshot)
+            daemon.display = Mock(size=(64, 16))
+            wide = daemon.render(snapshot)
+
+            self.assertNotEqual(square.key, wide.key)
+            self.assertEqual(wide.message, "H100% W81%")
+            with Image.open(wide.path) as image:
+                self.assertEqual(image.size, (64, 16))
+                frame = image.convert("RGB")
+                self.assertIsNotNone(frame.crop((17, 0, 64, 10)).getbbox())
+                self.assertIsNotNone(frame.crop((17, 11, 64, 16)).getbbox())
+
     def test_live_themes_follow_limits_instead_of_token_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             for theme in LIVE_THEMES:

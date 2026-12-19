@@ -1,6 +1,6 @@
 # PixelPet
 
-PixelPet displays assistant activity or Codex quota information on a 32×32 iPixel/MT Bluetooth LED panel. The checked-in [configuration](config.toml) selects rate limits. With no configuration file, the default is pet mode.
+PixelPet displays assistant activity or Codex quota information on 32×32 and 64×16 iPixel/MT Bluetooth LED panels. The checked-in [configuration](config.toml) selects rate limits. With no configuration file, the default is pet mode.
 
 ## Quick Start
 
@@ -76,6 +76,18 @@ selected device. To temporarily select a device or mode at startup:
 pixelpet run --device 1 --mode rate_limits
 pixelpet run --device 2 --mode pet
 ```
+
+With the checked-in settings, `pixelpet run` looks for the B.K. Light LED Fun
+Screen first and falls back to display `2`. This uses `device = "auto"` and
+the `preferred_device` and `fallback_device` entries under `[display]`.
+Pass `--device` or `--address` to choose a specific panel. Day and night
+profiles can also select a specific panel.
+
+PixelPet reads the panel dimensions at connection. On the 64×16 display,
+`pixelpet run --mode pet` uses the wide pet layout.
+`pixelpet run --mode rate_limits --theme bars` shows side-by-side quota
+panels. Animated quota themes on the wide display share a layout with the
+selected pet, assistant status, and both percentages.
 
 ### macOS shortcuts and scheduling
 
