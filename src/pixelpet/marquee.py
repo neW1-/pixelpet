@@ -424,6 +424,16 @@ def draw_point(draw: object, x: int, y: int, color: tuple[int, int, int]) -> Non
     draw.point((x, y), fill=color)
 
 
+def panel_frame_count(message: str) -> int:
+    # Hold the first characters before scrolling the rest through the badge lane.
+    width = measure_text(message)
+    return 16 if width <= LANE_WIDTH else 8 + (width + 5) // 2
+
+
+def draw_panel_message(draw: object, message: str, index: int) -> None:
+    draw_text(draw, message, LANE_X - 2 * max(0, index - 7), TEXT_Y)
+
+
 def draw_text(draw: object, text: str, x: int, y: int) -> None:
     cursor = x
     for char in text:

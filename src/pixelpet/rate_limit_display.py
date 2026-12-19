@@ -9,7 +9,10 @@ from .live_themes import ART, render_live
 from .led_driver import SQUARE_SIZE, WIDE_SIZE
 from .status import Status
 from .config import THEMES, default_assets_dir
-from .marquee import FONT_3X5, RenderedGif, draw_limit_column, draw_text_unclipped, measure_text
+from .marquee import (
+    FONT_3X5, RenderedGif, draw_limit_column, draw_panel_message,
+    draw_text_unclipped, measure_text, panel_frame_count,
+)
 
 
 def render_rate_limits(
@@ -54,21 +57,23 @@ def render_hal_idle(limits: RateLimits, cache_dir: Path) -> RenderedGif:
     from PIL import Image, ImageDraw, ImageSequence
 
     source = default_assets_dir() / "hal" / "gifs" / "idle.gif"
-    columns = ((limits.short_label, limits.short_remaining), ("WK", limits.weekly_remaining))
-    message = " / ".join(f"{label} {value if value is not None else '--'}%" for label, value in columns)
-    key = hashlib.sha256(f"hal-idle-v3|{source.stat().st_mtime_ns}|{message}".encode()).hexdigest()[:24]
+    message = limits.reset_message()
+    content = (source.stat().st_mtime_ns, message, limits.short_remaining, limits.weekly_remaining)
+    key = hashlib.sha256(f"hal-idle-v4|{content}".encode()).hexdigest()[:24]
     output = cache_dir / f"{key}.gif"
     with Image.open(source) as gif:
         duration = gif.info.get("duration", 260)
-        total = gif.n_frames * duration / 1000
+        count = panel_frame_count(message)
+        total = count * duration / 1000
         if not output.exists():
             output.parent.mkdir(parents=True, exist_ok=True)
             frames = []
-            for frame in ImageSequence.Iterator(gif):
-                image = frame.convert("RGB")
+            eye = [frame.convert("RGB") for frame in ImageSequence.Iterator(gif)]
+            for index in range(count):
+                image = eye[index % len(eye)].copy()
                 draw = ImageDraw.Draw(image)
                 draw_limit_column(draw, limits)
-                draw_text_unclipped(draw, "IDLE", 13, 2, (110, 165, 190))
+                draw_panel_message(draw, message, index)
                 frames.append(image)
             frames[0].save(output, save_all=True, append_images=frames[1:], duration=duration, loop=0)
     return RenderedGif(output, key, message, total)
