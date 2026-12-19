@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 from .assistant_state import RateLimits, StatusSnapshot
 from .marquee import (
     STATUS_LABELS, RenderedGif, draw_limit_column, draw_status_badge,
-    draw_text, draw_text_unclipped, measure_text, normalize_message,
+    draw_panel_message, draw_text_unclipped, measure_text, normalize_message, panel_frame_count,
 )
 from .status import Status
 
@@ -81,12 +81,11 @@ def render_panel(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache
         details.append(snapshot.activity)
     if status != Status.IDLE and snapshot.title:
         details.append(snapshot.title[:18])
-    message = normalize_message(" / ".join(details), status, 56)
+    message = limits.reset_message() if status == Status.IDLE else normalize_message(" / ".join(details), status, 56)
     content = (theme, status.value, message, limits.short_remaining, limits.weekly_remaining)
-    key = hashlib.sha256(f"panel-v1|{content}".encode()).hexdigest()[:24]
+    key = hashlib.sha256(f"panel-v2|{content}".encode()).hexdigest()[:24]
     output = cache / f"{key}.gif"
-    width = measure_text(message)
-    count = 16 if width <= 22 else 8 + math.ceil((width + 4) / 2)
+    count = panel_frame_count(message)
     duration = 180 if status == Status.IDLE else 100
     if not output.exists():
         cache.mkdir(parents=True, exist_ok=True)
@@ -96,7 +95,7 @@ def render_panel(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache
             draw = ImageDraw.Draw(frame)
             draw_status_badge(draw, status, index, "codex")
             draw_limit_column(draw, limits)
-            draw_text(draw, message, 10 - 2 * max(0, index - 7), 2)
+            draw_panel_message(draw, message, index)
             phase = index % 16
             paint(draw, phase, busy, color)
             if status in SYMBOLS:
