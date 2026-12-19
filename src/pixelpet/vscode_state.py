@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ TRANSCRIPTS_GLOB = "*/GitHub.copilot-chat/transcripts/*.jsonl"
 CHAT_SESSIONS_GLOB = "*/chatSessions/*.jsonl"
 EMPTY_WINDOW_GLOB = "globalStorage/emptyWindowChatSessions/*.jsonl"
 SESSION_STORE_DB = Path("globalStorage") / "github.copilot-chat" / "session-store.db"
+AGENT_HOST_DB = Path("globalStorage") / "agent-host.db"
 
 
 @dataclass(frozen=True)
@@ -60,8 +62,10 @@ class VscodeStateReader:
         done_timeout_seconds: float = 300.0,
         active_window_seconds: float = 300.0,
         now_ms: Callable[[], int] | None = None,
+        copilot_home: Path | None = None,
     ) -> None:
         self.user_dir = Path(user_dir or default_vscode_user_dir()).expanduser()
+        self.copilot_home = Path(copilot_home or Path.home() / ".copilot").expanduser()
         self.done_timeout_ms = int(done_timeout_seconds * 1000)
         self.active_window_ms = int(active_window_seconds * 1000)
         self._now_ms = now_ms or now_ms_monotonic
@@ -98,23 +102,30 @@ class VscodeStateReader:
     def _read_sessions(self, limit: int) -> list[VscodeSession]:
         user_dir = self.user_dir / "User"
         transcripts_root = user_dir / "workspaceStorage"
-        if not transcripts_root.exists():
-            raise FileNotFoundError(transcripts_root)
+        if not user_dir.exists():
+            raise FileNotFoundError(user_dir)
 
+        sdk_transcripts = read_agent_host_transcripts(user_dir / AGENT_HOST_DB, self.copilot_home)
         files = self._session_paths(transcripts_root, user_dir)
+        files.extend(sdk_transcripts)
         files.sort(key=_file_mtime_ms, reverse=True)
 
         metadata = read_session_store(user_dir / SESSION_STORE_DB)
+        sdk_metadata = read_session_store(self.copilot_home / "session-store.db") if sdk_transcripts else {}
 
         sessions: list[VscodeSession] = []
         seen: set[str] = set()
         for path in files:
-            session_id = path.stem
+            sdk_meta = sdk_transcripts.get(path, {})
+            session_id = sdk_meta.get("id", path.stem)
             if session_id in seen:
                 continue
             seen.add(session_id)
             events = self._session_events(path)
-            meta = metadata.get(session_id, {})
+            meta = (
+                {**sdk_metadata.get(session_id, {}), **sdk_meta}
+                if sdk_meta else metadata.get(session_id, {})
+            )
             updated_at_ms = max(
                 _file_mtime_ms(path),
                 latest_event_ms(events),
@@ -166,6 +177,18 @@ def summarize_session(
     title = session.title or session.agent_name or session.cwd or session.id[:8]
     has_recent_activity = session.updated_at_ms > 0 and now_ms - session.updated_at_ms <= active_window_ms
 
+    permission = latest_pending_permission(session.events)
+    if permission:
+        return StatusSnapshot(
+            Status.PERMISSION_REQUIRED,
+            "VS Code agent is waiting for permission.",
+            session.id,
+            title,
+            max(session.updated_at_ms, event_time_ms(permission)),
+            "NEEDS APPROVAL",
+            usage=session.usage,
+        )
+
     open_tool = latest_open_tool(session.events)
     if open_tool and has_recent_activity:
         return StatusSnapshot(
@@ -213,6 +236,28 @@ def summarize_session(
         "IDLE",
         usage=session.usage,
     )
+
+
+def latest_pending_permission(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    pending: dict[str, dict[str, Any]] = {}
+    for event in events:
+        event_type = event.get("type")
+        data = as_dict(event.get("data"))
+        request_id = string_value(data.get("requestId"))
+        if event_type == "permission.requested" and request_id:
+            pending[request_id] = event
+        elif event_type == "permission.completed":
+            pending.pop(request_id, None)
+        elif event_type in {"assistant.turn_end", "session.shutdown"}:
+            pending.clear()
+        elif event_type == "tool.execution_complete":
+            call_id = string_value(data.get("toolCallId"))
+            if call_id:
+                pending = {
+                    key: request for key, request in pending.items()
+                    if as_dict(as_dict(request.get("data")).get("permissionRequest")).get("toolCallId") != call_id
+                }
+    return max(pending.values(), key=event_time_ms, default=None)
 
 
 def latest_open_tool(events: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -345,8 +390,51 @@ def read_session_store(db_path: Path) -> dict[str, dict[str, Any]]:
         connection.close()
 
 
+def read_agent_host_transcripts(db_path: Path, copilot_home: Path) -> dict[Path, dict[str, Any]]:
+    """Resolve VS Code chats to SDK logs, excluding unrelated Copilot CLI sessions."""
+    if not db_path.exists():
+        return {}
+    result: dict[Path, dict[str, Any]] = {}
+    try:
+        connection = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    except sqlite3.Error:
+        return result
+    try:
+        rows = connection.execute(
+            "select chat.provider_data, chat.metadata, session.payload "
+            "from chats_v2 as chat join sessions_v2 as session "
+            "on session.session_uri = chat.owner_session_uri "
+            "where session.provider = 'copilotcli' and chat.tombstoned = 0 and chat.archived = 0"
+        )
+        for provider_data, chat_metadata, payload in rows:
+            try:
+                provider = as_dict(json.loads(provider_data or "{}"))
+                chat = as_dict(as_dict(json.loads(chat_metadata or "{}")).get("data"))
+                session = as_dict(as_dict(json.loads(payload or "{}")).get("data"))
+            except (ValueError, TypeError):
+                continue
+            session_id = string_value(provider.get("sdkSessionId"))
+            if not session_id or session_id in {".", ".."} or Path(session_id).name != session_id:
+                continue
+            path = copilot_home / "session-state" / session_id / "events.jsonl"
+            if path.is_file():
+                meta: dict[str, Any] = {"id": session_id}
+                title = string_or_none(chat.get("summary")) or string_or_none(session.get("summary"))
+                if title:
+                    meta["summary"] = title
+                result[path] = meta
+    except sqlite3.Error:
+        # Older VS Code versions have no agent-host catalog; keep using their logs.
+        pass
+    finally:
+        connection.close()
+    return result
+
+
 def vscode_status_sort_key(snapshot: StatusSnapshot) -> tuple[int, int, int]:
     updated_at_ms = snapshot.updated_at_ms or 0
+    if snapshot.status in {Status.PERMISSION_REQUIRED, Status.NEEDS_INPUT}:
+        return 3, status_priority(snapshot.status), updated_at_ms
     return 2, updated_at_ms, status_priority(snapshot.status)
 
 
@@ -400,7 +488,7 @@ def string_or_none(value: Any) -> str | None:
 
 def _is_transcript_path(path: Path) -> bool:
     parts = path.parts
-    return "GitHub.copilot-chat" in parts and "transcripts" in parts
+    return ("GitHub.copilot-chat" in parts and "transcripts" in parts) or path.name == "events.jsonl"
 
 
 def read_copilot_session_state(file_path: Path) -> dict[str, Any]:

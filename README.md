@@ -173,6 +173,9 @@ Pet mode accepts these backends.
   `workspaceStorage/<hash>/GitHub.copilot-chat/transcripts/*.jsonl`. All three
   are read under the VS Code user data directory, enriched with session metadata
   from `globalStorage/github.copilot-chat/session-store.db`.
+  Newer agent-host sessions are resolved through `globalStorage/agent-host.db`
+  to `~/.copilot/session-state/<sdkSessionId>/events.jsonl`. Only sessions
+  registered with VS Code are included.
 
 Set `backend` to one quoted name or a list. When watching several backends, pending approval and input requests take precedence. Within each group, the most recent update wins, with status priority breaking ties.
 
@@ -194,8 +197,10 @@ user_dir = "~/Library/Application Support/Code"
 `Code - Insiders`, or `VSCodium`), which `[vscode] user_dir` overrides. Status
 mapping: an open agent turn or tool execution means `working`, a recently
 completed turn is `done`, and stale or missing sessions are `idle`. The
-transcripts record no pending-approval or waiting-input marker, so
-`vscode_copilot` never emits `permission_required` or `needs_input`.
+reader maps unanswered SDK `permission.requested` events to `permission_required`
+(the `?` badge), until a matching `permission.completed` event or the tool/turn
+ends. Pending approvals take priority over other activity. `needs_input` is
+not currently emitted by this backend.
 
 `codex_desktop` remains the default for existing configs. `opencode_cli`
 passively reads OpenCode state without launching `opencode` or requiring
