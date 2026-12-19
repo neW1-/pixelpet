@@ -1,3 +1,4 @@
+import argparse
 import os
 import tomllib
 from pathlib import Path
@@ -22,7 +23,11 @@ def publish(path: Path, config: RuntimeConfig) -> None:
 
 
 def main() -> None:
-    directory = Path(__file__).resolve().parents[2] / ".pixelpet"
+    parser = argparse.ArgumentParser(description="Show the last published display settings.")
+    parser.add_argument("--config", type=Path, help="Configuration used by the running daemon.")
+    args = parser.parse_args()
+    root = args.config.resolve().parent if args.config else Path(__file__).resolve().parents[2]
+    directory = root / ".pixelpet"
     try:
         pid, details = (directory / "display.status").read_text().split("\n", 1)
         os.kill(int(pid), 0)

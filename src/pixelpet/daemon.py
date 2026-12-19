@@ -160,7 +160,7 @@ class PixelPetDaemon:
         return snapshot
 
     async def stock_tick(self) -> StatusSnapshot:
-        # Quotes refresh in the background, so each tick only picks the current page.
+        self.state_reader.extended_hours = getattr(self.display, "size", SQUARE_SIZE) == WIDE_SIZE
         snapshot = self.state_reader.current_status()
         if self.config.stock_slide:
             started = self.now()
