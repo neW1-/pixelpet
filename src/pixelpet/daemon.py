@@ -22,6 +22,7 @@ from .pet_pack import PetPack
 from .playback import FrameSequence, gif_frame_sequence
 from .rate_limit_display import render_rate_limits
 from .status import Status, status_priority
+from .stocks import StockReader, StockSlider, render_stock
 from .vscode_state import VscodeStateReader
 from .wide_display import render_wide_pet
 from .wide_themes import WIDE_THEMES, render_wide_theme
@@ -58,6 +59,8 @@ class PixelPetDaemon:
     stream_render_key: str | None = None
     stream_frame_index: int = 0
     limit_reader: StatusReader | None = None
+    stock_slider: StockSlider = field(default_factory=StockSlider)
+    slide_send_seconds: float = 0.0
 
     @classmethod
     def from_config(cls, config: RuntimeConfig, pet: PetPack) -> "PixelPetDaemon":
@@ -118,6 +121,8 @@ class PixelPetDaemon:
         self.state_reader = next_reader
         if reader_changed:
             self.limit_reader = None
+            self.current_snapshot = None
+            self.last_poll_at = None
         self.display = next_display
         self.current_rendered = None
         if display_changed or playback_changed:
@@ -128,6 +133,8 @@ class PixelPetDaemon:
             self.stream_frame_index = 0
 
     async def tick(self) -> StatusSnapshot:
+        if self.config.display_mode == "stocks":
+            return await self.stock_tick()
         snapshot, rendered = self.current_render()
         if self.config.playback == "stream":
             if not self.static_limits or rendered.key != self.last_render_key:
@@ -143,6 +150,27 @@ class PixelPetDaemon:
             self.last_sent_at = self.now()
             if render_changed:
                 print(status_line(snapshot, rendered.path), flush=True)
+        return snapshot
+
+    async def stock_tick(self) -> StatusSnapshot:
+        # Quotes refresh in the background, so each tick only picks the current page.
+        snapshot = self.state_reader.current_status()
+        if self.config.stock_slide:
+            started = self.now()
+            size = getattr(self.display, "size", SQUARE_SIZE)
+            frame = self.stock_slider.next_frame(self.state_reader.quotes(), size, self.config.stock_slide_step)
+            path = self.config.marquee.cache_dir.expanduser() / "stocks" / "slide.png"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            frame.save(path)
+            await self.display.show_image(path)
+            self.last_render_key = None  # Any static screen that follows must be sent again.
+            self.slide_send_seconds = self.now() - started
+            return snapshot
+        rendered = self.render(snapshot)
+        if rendered.key != self.last_render_key:
+            await self.display.show_image(rendered.path)
+            self.last_render_key = rendered.key
+            self.last_sent_at = self.now()
         return snapshot
 
     def current_render(self) -> tuple[StatusSnapshot, RenderedGif]:
@@ -196,12 +224,17 @@ class PixelPetDaemon:
         return self.config.display_mode == "rate_limits" and self.config.theme not in LIVE_THEMES
 
     def sleep_seconds(self) -> float:
+        if self.config.display_mode == "stocks":
+            # Bluetooth takes most of each 100 ms slide frame.
+            return max(0.01, 0.1 - self.slide_send_seconds) if self.config.stock_slide else 1.0
         if self.config.playback == "stream" and not self.static_limits:
             return max(0.05, self.config.stream_frame_ms / 1000)
         return self.config.poll_seconds
 
     def render(self, snapshot: StatusSnapshot) -> RenderedGif:
         size = getattr(self.display, "size", SQUARE_SIZE)
+        if snapshot.stock is not None:
+            return render_stock(snapshot.stock, self.config.marquee.cache_dir, size)
         limits = None
         if self.static_limits:
             return render_rate_limits(
@@ -301,6 +334,8 @@ def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
 
 
 def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
+    if config.display_mode == "stocks":
+        return StockReader(config.stock_symbols, config.stock_seconds, config.stock_refresh_seconds)
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
         return build_state_reader(config.limits_backend, config)
     if config.display_mode == "rate_limits":
@@ -335,6 +370,9 @@ def reader_signature(config: RuntimeConfig) -> tuple:
     return (
         config.theme in LIVE_THEMES,
         config.display_mode,
+        config.stock_symbols,
+        config.stock_seconds,
+        config.stock_refresh_seconds,
         config.assistant_backends,
         config.limits_backend,
         config.codex_home,

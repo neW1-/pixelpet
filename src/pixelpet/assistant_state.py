@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .status import Status
+
+if TYPE_CHECKING:
+    from .stocks import StockQuote
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,7 @@ class StatusSnapshot:
     source: str = ""
     backend: str | None = None
     rate_limits: RateLimits | None = None
+    stock: StockQuote | None = None
 
 
 class StatusReader(Protocol):

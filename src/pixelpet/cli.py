@@ -9,6 +9,7 @@ from pathlib import Path
 from .assistant_state import StatusSnapshot
 from .config import (
     ASSISTANT_BACKENDS,
+    DISPLAY_MODES,
     LIMITS_BACKENDS,
     THEMES,
     ConfigError,
@@ -55,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--brightness", type=int, help="Fixed display brightness.")
     run.add_argument("--save-slot", type=int, help="Save GIFs to this display slot before showing them.")
     run.add_argument("--playback", choices=["gif", "stream"], help="Display playback mode.")
-    run.add_argument("--mode", dest="display_mode", choices=["pet", "rate_limits"], help="Display content mode.")
+    run.add_argument("--mode", dest="display_mode", choices=DISPLAY_MODES, help="Display content mode.")
     run.add_argument("--stream-frame-ms", type=int, help="Frame cadence for stream playback.")
     run.add_argument("--pet", dest="pet_id", help="Pet id to use.")
     run.add_argument("--assets-dir", type=Path, help="Directory containing pet packs.")
@@ -82,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--opencode-db-path", type=Path, help="OpenCode SQLite database path.")
     status.add_argument("--vscode-user-dir", type=Path, help="VS Code user data directory.")
     status.add_argument("--done-timeout-seconds", type=float, help="How long done stays visible.")
-    status.add_argument("--mode", dest="display_mode", choices=["pet", "rate_limits"], help="Print assistant status or rate limits.")
+    status.add_argument("--mode", dest="display_mode", choices=DISPLAY_MODES, help="Print assistant status, rate limits or stocks.")
     status.set_defaults(func=print_status, display_mode="pet")
 
     show = subparsers.add_parser("show", help="Send one explicit status GIF and exit.")
@@ -223,6 +224,8 @@ def print_status(args: argparse.Namespace) -> int:
     snapshot = reader.current_status()
     if snapshot.rate_limits is not None:
         print(snapshot.rate_limits.summary())
+    elif snapshot.stock is not None:
+        print(snapshot.reason)
     else:
         print(f"{snapshot.status.value}: {snapshot.reason}")
     return 0

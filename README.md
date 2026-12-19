@@ -153,6 +153,29 @@ usage that Claude Code caches in `~/.claude.json` and makes no network requests.
 The percentages are only as recent as Claude Code's last refresh. After a window
 resets, its percentage shows dashes until Claude Code fetches new usage.
 
+## Stocks
+
+Stocks mode rotates through live quotes. Each page shows the ticker, price,
+change since the previous close and the day's chart with a dashed
+previous-close line. Symbols use Yahoo Finance's format, such as `ASML.AS`.
+
+```toml
+[display]
+mode = "stocks"
+
+[stocks]
+symbols = ["NVDA", "ASML.AS"] # up to 20
+seconds_per_stock = 5
+refresh_seconds = 30
+slide = true # scroll name, price and change on one line instead of switching pages
+slide_step_px = 2 # sliding speed
+```
+
+`scripts/select_display.sh wide stocks` switches to stocks, and naming a theme
+switches back to rate limits. Quotes come from an unofficial Yahoo Finance
+endpoint, which receives your symbols. Some exchanges are delayed. During an
+outage the last quotes stay up and turn grey after ten minutes.
+
 ## Playback and pet marquee
 
 Static themes send a new image when the visible values change. The supplied configuration streams PNG frames for animations. GIF playback sends the entire animation in one transfer.
