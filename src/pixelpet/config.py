@@ -12,6 +12,8 @@ from typing import Any
 
 ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot", "claude_code")
 LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code")
+DISPLAY_MODES = ("pet", "rate_limits", "stocks")
+MAX_STOCKS = 20
 LIVE_THEMES = ("hal", "radar", "bot", "peaks", "lighthouse", "jelly", "rocket", "cat", "terminal", "reactor", "signal")
 THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", *LIVE_THEMES)
 
@@ -128,6 +130,11 @@ class RuntimeConfig:
     dry_run: bool = False
     marquee: MarqueeConfig = field(default_factory=MarqueeConfig)
     display_mode: str = "pet"
+    stock_symbols: tuple[str, ...] = ()
+    stock_seconds: float = 5.0
+    stock_refresh_seconds: float = 30.0
+    stock_slide: bool = False
+    stock_slide_step: int = 2
     theme: str = "classic"
     automatic: bool = False
     preferred_address: str | None = None
@@ -157,6 +164,7 @@ def load_config(path: Path | None = None, *, display_device: str | None = None) 
     opencode = _table(data.get("opencode"))
     vscode = _table(data.get("vscode"))
     marquee = _table(data.get("marquee"))
+    stocks = _table(data.get("stocks"))
 
     address, preferred_address = _display_addresses(display, display_device)
     return RuntimeConfig(
@@ -166,6 +174,11 @@ def load_config(path: Path | None = None, *, display_device: str | None = None) 
         save_slot=_optional_int(display.get("save_slot"), default=None),
         playback=_playback_mode(display.get("playback")),
         display_mode=_display_mode(display.get("mode")),
+        stock_symbols=_stock_symbols(stocks.get("symbols")),
+        stock_seconds=max(1.0, _optional_float(stocks.get("seconds_per_stock"), default=5.0)),
+        stock_refresh_seconds=max(10.0, _optional_float(stocks.get("refresh_seconds"), default=30.0)),
+        stock_slide=_optional_bool(stocks.get("slide"), default=False),
+        stock_slide_step=min(16, max(1, _optional_int(stocks.get("slide_step_px"), default=2) or 2)),
         theme=_theme(display.get("theme")),
         automatic=automatic,
         stream_frame_ms=_optional_int(display.get("stream_frame_ms"), default=220) or 220,
@@ -209,6 +222,11 @@ def merge_overrides(config: RuntimeConfig, **overrides: Any) -> RuntimeConfig:
         "save_slot": config.save_slot,
         "playback": config.playback,
         "display_mode": config.display_mode,
+        "stock_symbols": config.stock_symbols,
+        "stock_seconds": config.stock_seconds,
+        "stock_refresh_seconds": config.stock_refresh_seconds,
+        "stock_slide": config.stock_slide,
+        "stock_slide_step": config.stock_slide_step,
         "theme": config.theme,
         "automatic": config.automatic,
         "stream_frame_ms": config.stream_frame_ms,
@@ -337,9 +355,19 @@ def scheduled_display(display: dict[str, object], schedule: dict[str, object], n
 
 def _display_mode(value: object) -> str:
     mode = (_optional_str(value) or "pet").lower()
-    if mode not in {"pet", "rate_limits"}:
-        raise ConfigError(f"Unknown display mode {mode!r}; expected pet or rate_limits")
+    if mode not in DISPLAY_MODES:
+        raise ConfigError(f"Unknown display mode {mode!r}; expected one of: {', '.join(DISPLAY_MODES)}")
     return mode
+
+
+def _stock_symbols(value: object) -> tuple[str, ...]:
+    symbols = tuple(dict.fromkeys(symbol.upper() for symbol in _optional_str_tuple(value, ())))
+    for symbol in symbols:
+        if not re.fullmatch(r"[A-Z0-9.^=-]{1,20}", symbol):
+            raise ConfigError(f"Invalid stock symbol {symbol!r}")
+    if len(symbols) > MAX_STOCKS:
+        raise ConfigError(f"Choose at most {MAX_STOCKS} stock symbols")
+    return symbols
 
 
 def _display_addresses(

@@ -13,7 +13,7 @@ def publish(path: Path, config: RuntimeConfig) -> None:
     label = f"LED {device}" if device else config.address
     brightness = f"{config.brightness}%" if config.brightness is not None else "Device default"
     mode = "Auto" if config.automatic or config.preferred_address else "Manual"
-    theme = config.theme if config.display_mode == "rate_limits" else config.pet_id
+    theme = {"rate_limits": config.theme, "stocks": "stocks"}.get(config.display_mode, config.pet_id)
     status = path.parent / ".pixelpet" / "display.status"
     status.parent.mkdir(exist_ok=True)
     temporary = status.with_suffix(f".{pid}.tmp")

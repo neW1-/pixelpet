@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 auto | {1|2|wide} [theme|next]" >&2
+  echo "Usage: $0 auto | {1|2|wide} [theme|next|stocks]" >&2
   exit 2
 }
 
@@ -32,12 +32,17 @@ from pixelpet.config import THEMES, load_config
 
 path = Path(sys.argv[1])
 device, theme = sys.argv[2:]
+settings = {"automatic": "true" if device == "auto" else "false"}
+if theme == "stocks":
+    settings["mode"] = '"stocks"'
+    theme = ""
+elif theme and load_config(path).display_mode == "stocks":
+    settings["mode"] = '"rate_limits"'
 if theme == "next":
     current = load_config(path).theme
     theme = THEMES[(THEMES.index(current) + 1) % len(THEMES)]
 if theme and theme not in THEMES:
-    sys.exit("Choose a theme from " + ", ".join(THEMES))
-settings = {"automatic": "true" if device == "auto" else "false"}
+    sys.exit("Choose stocks or a theme from " + ", ".join(THEMES))
 if device != "auto":
     settings["device"] = f'"{device}"'
 if theme:
