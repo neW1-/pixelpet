@@ -4,11 +4,34 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from pixelpet.led_driver import PixelDisplay
+from PIL import Image
+
+from pixelpet.led_driver import DisplayError, PixelDisplay
 
 
 class LedDriverTest(unittest.TestCase):
+    def test_detects_wide_display_and_blanks_at_native_size(self) -> None:
+        client = FakeClient(width=64, height=16)
+        display = PixelDisplay("test-address", brightness=None)
+        with tempfile.TemporaryDirectory() as tmp, patch("pypixelcolor.AsyncClient", return_value=client):
+            asyncio.run(display.blank(Path(tmp)))
+
+            self.assertEqual(display.size, (64, 16))
+            path, _, _ = client.sent[0]
+            with Image.open(path) as image:
+                self.assertEqual(image.size, (64, 16))
+                self.assertIsNone(image.getbbox())
+
+    def test_unsupported_display_is_disconnected(self) -> None:
+        client = FakeClient(width=64, height=64)
+        display = PixelDisplay("test-address", brightness=None)
+        with patch("pypixelcolor.AsyncClient", return_value=client):
+            with self.assertRaisesRegex(DisplayError, "got 64x64"):
+                asyncio.run(display.connect())
+        self.assertFalse(client.connected)
+
     def test_save_slot_upload_shows_slot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "status.gif"
@@ -50,9 +73,21 @@ class LedDriverTest(unittest.TestCase):
 
 
 class FakeClient:
-    def __init__(self) -> None:
+    def __init__(self, width: int = 32, height: int = 32) -> None:
+        self.width = width
+        self.height = height
+        self.connected = False
         self.sent: list[tuple[str, str, int | None]] = []
         self.shown: list[int] = []
+
+    async def connect(self) -> None:
+        self.connected = True
+
+    async def disconnect(self) -> None:
+        self.connected = False
+
+    def get_device_info(self) -> FakeClient:
+        return self
 
     async def send_image(self, path: str, resize_method: str, save_slot: int | None = None) -> None:
         self.sent.append((path, resize_method, save_slot))

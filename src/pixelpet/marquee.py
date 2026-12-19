@@ -285,12 +285,18 @@ def marquee_duration_seconds(
     ) * max(20, int(frame_ms)) / 1000
 
 
-def scroll_positions(message: str, scroll_step_px: int = 2, max_frames: int | None = 72) -> tuple[int, ...]:
+def scroll_positions(
+    message: str,
+    scroll_step_px: int = 2,
+    max_frames: int | None = 72,
+    *,
+    lane_width: int = LANE_WIDTH,
+) -> tuple[int, ...]:
     text_width = measure_text(message)
     step = max(1, int(scroll_step_px))
-    positions = tuple(range(LANE_WIDTH, -(text_width + SCROLL_GAP), -step))
+    positions = tuple(range(lane_width, -(text_width + SCROLL_GAP), -step))
     if not positions:
-        return (LANE_WIDTH,)
+        return (lane_width,)
     if max_frames is not None and max_frames > 0 and len(positions) > max_frames:
         thinning_step = (len(positions) + max_frames - 1) // max_frames
         positions = positions[::thinning_step]
@@ -451,10 +457,7 @@ def _draw_char_unclipped(draw: object, char: str, x: int, y: int, color: tuple[i
     for yy, row in enumerate(pattern):
         for xx, cell in enumerate(row):
             if cell == "1":
-                target_x = x + xx
-                target_y = y + yy
-                if 0 <= target_x < 32 and 0 <= target_y < 32:
-                    draw.point((target_x, target_y), fill=color)
+                draw.point((x + xx, y + yy), fill=color)
 
 
 def draw_cost(draw: object, cost: float | None, x: int, y1: int, y2: int) -> None:

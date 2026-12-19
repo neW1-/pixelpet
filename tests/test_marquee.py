@@ -13,9 +13,28 @@ from pixelpet.daemon import PixelPetDaemon, effective_marquee_config, marquee_me
 from pixelpet.marquee import normalize_message, render_status_gif, scroll_positions, token_lines
 from pixelpet.pet_pack import PetPack
 from pixelpet.status import REQUIRED_STATUSES, Status
+from pixelpet.wide_display import render_wide_pet
 
 
 class MarqueeTest(unittest.TestCase):
+    def test_wide_marquee_scrolls_without_drawing_over_pet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / "base.gif"
+            create_black_gif(base)
+            rendered = render_wide_pet(
+                base,
+                StatusSnapshot(Status.WORKING, "test"),
+                "WAITING FOR THE BUILD",
+                MarqueeConfig(cache_dir=root),
+            )
+            with Image.open(rendered.path) as image:
+                frames = gif_frames(image)
+
+            self.assertEqual(frames[0].size, (64, 16))
+            self.assertTrue(any(frame.crop((32, 11, 64, 16)).getbbox() for frame in frames))
+            self.assertTrue(all(frame.crop((0, 0, 16, 16)).getbbox() is None for frame in frames))
+
     def test_normalize_message_collapses_and_truncates(self) -> None:
         result = normalize_message(" hello\tworld 🚀 again ", Status.WORKING, 12)
 
