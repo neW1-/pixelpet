@@ -22,6 +22,7 @@ Choose one foreground command. Press Ctrl-C to stop it. If a background job alre
 ```bash
 pixelpet run --device 1 --mode pet --pet dino
 pixelpet run --device 2 --mode rate_limits --theme terminal
+pixelpet run --device wide --mode rate_limits --theme signal
 ```
 
 Use `pixelpet show needs_input --pet hal --dry-run --playback gif` to render a specific pet state. With stream playback, `run --once` sends one frame.
@@ -83,10 +84,11 @@ mode = "rate_limits" # pet | rate_limits
 [display.devices]
 "1" = "D30AD339-264E-F3D0-E238-DE968A9DB065" # LED_BLE_1F164BC0
 "2" = "302B68A4-AED5-18B0-39D6-0C817C63D82C" # LED_BLE_F16C3591
+wide = "ACBAAF3E-8F90-0589-420E-B8184B15D988" # LED_BLE_C8671CDF
 ```
 
-Change `device` from `"2"` to `"1"` to move the running daemon to the other
-display. The original `address` setting also works for configs without a
+Change `device` to `"1"`, `"2"` or `"wide"` to move the running daemon to the
+selected display. The original `address` setting also works for configs without a
 selected device. To temporarily select a device or mode at startup:
 
 ```bash
@@ -94,38 +96,113 @@ pixelpet run --device 1 --mode rate_limits
 pixelpet run --device 2 --mode pet
 ```
 
-With the checked-in settings, `pixelpet run` looks for the B.K. Light LED Fun
-Screen first and falls back to display `2`. This uses `device = "auto"` and
-the `preferred_device` and `fallback_device` entries under `[display]`.
+To prefer the B.K. Light LED Fun Screen and fall back to display `2`, use
+`device = "auto"` with `preferred_device = "wide"` and
+`fallback_device = "2"` under `[display]`.
 Pass `--device` or `--address` to choose a specific panel. Day and night
 profiles can also select a specific panel.
 
 PixelPet reads the panel dimensions at connection. On the 64×16 display,
 `pixelpet run --mode pet` uses the wide pet layout.
 `pixelpet run --mode rate_limits --theme bars` shows side-by-side quota
-panels. Animated quota themes place their artwork on the left, with the
-activity or status above both percentages on the right. The `hal` theme uses
-the selected pet with the assistant status and both percentages.
+panels. The ten dedicated wide animations are listed below. They place their
+artwork on the left and status and quota text on the right. The `hal` theme
+uses the selected pet with the assistant status and both percentages.
 
 ### macOS shortcuts and scheduling
 
-The [shortcut guide](pixelhelp.txt) lists all 19 themes in cycle order. The aliases are local shell settings. To install them, set `PIXELPET_ROOT` to your checkout in `~/.zshrc` and add the following lines, then open a new shell.
+The [shortcut guide](pixelhelp.txt) lists all 19 themes in cycle order. To install
+the Zsh shortcuts, add the following line to `~/.zshrc` and open a new shell.
 
-```bash
-PIXELPET_ROOT="$HOME/Documents/ChatGPT/Pixelpet"
-alias pixel1='bash "$PIXELPET_ROOT/scripts/select_display.sh" 1'
-alias pixel2='bash "$PIXELPET_ROOT/scripts/select_display.sh" 2'
-alias pixelauto='bash "$PIXELPET_ROOT/scripts/select_display.sh" auto'
-alias pixelstop='bash "$PIXELPET_ROOT/scripts/stop_pixelpet.sh"'
-alias pixelstatus='"$PIXELPET_ROOT/.venv/bin/python" -m pixelpet.display_status'
-alias pixelhelp='cat "$PIXELPET_ROOT/pixelhelp.txt"'
+```zsh
+source "$HOME/Documents/ChatGPT/Pixelpet/scripts/pixelpet.zsh"
 ```
 
-Use `pixel1 radar` or `pixel2 next` to choose a display and enter manual mode. Both commands update the tracked `config.toml` and start a daemon if needed. Omitting the theme reuses the saved manual theme. `pixelstatus` reports the last settings published by the running daemon.
+Use `pixel1 radar`, `pixel2 next` or `pixelwide signal` to choose a display
+and enter manual mode. The common command `pixel 2 terminal` is equivalent to
+`pixel2 terminal`. These commands update the selected checkout's
+`config.toml` and start its daemon if needed. For `pixel1` and `pixel2`,
+omitting the theme reuses the saved manual theme.
 
-`pixelauto` resumes the local schedule. The supplied profiles select LED 1 with bars at 35% from 07:00 and LED 2 with minimal at 8% from 22:00. Edit `[schedule.day]` and `[schedule.night]` to change the start times, devices, themes or brightness. Enable hot reload for transitions. A successful handoff blanks the previous display.
+#### Independent square and wide sessions
 
-The selector reuses the existing job or PID, loads an installed `~/Library/LaunchAgents/com.pixelpet.chatgpt.plist`, or submits a session job logging to `/private/tmp/pixelpet-chatgpt.log`. Login startup requires `scripts/login_item.sh install`. Its log paths are in the plist. `pixelstop` stops updates. The panel may retain its last frame.
+By default the shortcuts use one checkout and one daemon. To run a square
+panel and a wide panel at the same time with independent themes, brightness,
+and content modes, use two checkouts with separate configurations. Set their
+paths in `~/.zshrc` before sourcing `scripts/pixelpet.zsh`.
+
+```zsh
+PIXELPET_SQUARE_ROOT="$HOME/Documents/ChatGPT/Pixelpet"
+PIXELPET_WIDE_ROOT="$HOME/Documents/ChatGPT/Pixelpet-wide"
+source "$PIXELPET_SQUARE_ROOT/scripts/pixelpet.zsh"
+```
+
+Each checkout needs a working editable install in `.venv`. The interpreter
+can also be set with `PIXELPET_SQUARE_PYTHON` or `PIXELPET_WIDE_PYTHON`.
+The square session uses launch job `com.pixelpet.chatgpt` and the separate
+wide session uses `com.pixelpet.wide`. LED 1 and LED 2 share the square
+session, so selecting one transfers that session to the chosen panel.
+
+Each session can select its own content mode. For example, `pixel2 pet`
+shows assistant activity on LED 2 while `pixelwide stocks` shows stock
+quotes on the wide panel. Use `pixelwide rate_limits` to return to the
+saved quota theme, or `pixelwide signal` to choose a specific theme.
+
+| Command | Behavior |
+| --- | --- |
+| `pixelstatus` | Report the active display, theme, brightness and mode for both sessions |
+| `pixelstatus square` | Report the square session (also accepts `1` or `2`) |
+| `pixelstatus wide` | Report the wide session |
+| `pixelhelp` | Show all display shortcuts and themes |
+| `pixelstop` | Stop both sessions |
+| `pixelstop wide` | Stop only the wide session |
+| `pixelstop square` | Stop only the square session |
+
+Status reflects the last successful display update. Each session reports
+independently when stopped or waiting for its first update. Reload Zsh
+configuration changes with `source ~/.zshrc`.
+
+#### Wide display themes (64×16)
+
+The wide panel is the B.K. Light LED Fun Screen, advertised over BLE as
+`LED_BLE_C8671CDF`. Run `pixelpet scan` if its local Bluetooth UUID changes,
+and update the `wide` entry in `[display.devices]`.
+
+All ten dedicated wide animations work with `pixelwide <theme>`.
+
+| Theme | Animation |
+| --- | --- |
+| `radar` | Sweeping scanner |
+| `bot` | Blinking robot |
+| `peaks` | Mountain sunset |
+| `lighthouse` | Sweeping beacon |
+| `jelly` | Floating jellyfish |
+| `rocket` | Rocket in flight |
+| `cat` | Blinking tabby |
+| `terminal` | Typing terminal |
+| `reactor` | Pulsing core and rotating rings |
+| `signal` | Animated waveform |
+
+```zsh
+pixelwide radar
+pixelwide jelly
+pixelwide terminal
+pixelwide signal
+pixelwide next
+```
+
+`pixelwide next` cycles through the ten dedicated animations, returning to
+`radar` after `signal`. The eight static quota themes and `hal` also work
+with explicit selection, such as `pixelwide bars`. Use `pixelwide stocks`
+for stock quotes, and name a theme to return to rate limits. Call
+`pixelwide` without arguments to list the main choices. The direct script
+`scripts/select_display.sh wide next` uses the full 19-theme cycle.
+
+#### Automatic scheduling
+
+`pixelauto` resumes the square session's local schedule. The supplied profiles select LED 1 with bars at 35% from 07:00 and LED 2 with minimal at 8% from 22:00. Edit `[schedule.day]` and `[schedule.night]` to change the start times, devices, themes or brightness. Enable hot reload for transitions. A successful handoff blanks the previous display.
+
+The selector reuses the existing job or PID, loads an installed `~/Library/LaunchAgents/com.pixelpet.chatgpt.plist`, or submits a session job logging to `/private/tmp/pixelpet-chatgpt.log`. The separate wide session logs to its checkout's `.pixelpet/wide.log`. Login startup requires `scripts/login_item.sh install`. Its log paths are in the plist. Stopped panels may retain their last frame.
 
 ## Codex rate limits
 
@@ -172,9 +249,29 @@ resets, its percentage shows dashes until Claude Code fetches new usage.
 
 ## Stocks
 
+On the wide panel, each price carries a session label: `PRE` (premarket),
+`REG` (regular), `POST` (after hours), or `OVN` (overnight). PixelPet
+requests extended-hours data from Yahoo and uses a newer timestamped price
+or five-minute bar when available. Extended-session changes use the last
+regular price as their baseline. The label describes the displayed price
+even after that session closes. The age beside it counts from the quote timestamp
+in whole minutes (M), hours (H) or days (D). Age is green under 15 minutes, amber from 15 to 59 minutes, and red from one hour onward. A missing or future timestamp shows a grey --. Overnight coverage depends on the feed.
+
 Stocks mode rotates through live quotes. Each page shows the ticker, price,
 change since the previous close and the day's chart with a dashed
 previous-close line. Symbols use Yahoo Finance's format, such as `ASML.AS`.
+
+Select one stock or a rotation directly from Zsh:
+
+```zsh
+pixelwide stocks AAPL
+pixelwide stocks NVDA ASML.AS MSFT
+pixel2 stocks TSLA
+```
+
+These commands save up to 20 symbols in the selected session's configuration
+and switch to stocks mode. Repeat the command with a new list to replace it.
+Calling `pixelwide stocks` without symbols reuses its saved list.
 
 ```toml
 [display]
@@ -188,8 +285,8 @@ slide = true # scroll name, price and change on one line instead of switching pa
 slide_step_px = 2 # sliding speed
 ```
 
-`scripts/select_display.sh wide stocks` switches to stocks, and naming a theme
-switches back to rate limits. Quotes come from an unofficial Yahoo Finance
+`scripts/select_display.sh wide stocks NVDA ASML.AS` works from the
+repository as well. Naming a theme switches back to rate limits. Quotes come from an unofficial Yahoo Finance
 endpoint, which receives your symbols. Some exchanges are delayed. During an
 outage the last quotes stay up and turn grey after ten minutes.
 

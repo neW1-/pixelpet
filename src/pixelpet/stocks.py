@@ -8,6 +8,8 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
@@ -31,6 +33,7 @@ SLIDE_GAP = 16
 UP, UP_DIM = (74, 220, 106), (14, 52, 24)
 DOWN, DOWN_DIM = (240, 50, 40), (62, 12, 10)
 WHITE, PRICE = (255, 255, 255), (120, 200, 255)
+AMBER = (255, 184, 82)
 GREY, LINE = (90, 100, 112), (90, 96, 104)
 
 
@@ -41,6 +44,17 @@ class StockQuote:
     previous_close: float | None = None
     history: tuple[float, ...] = ()
     stale: bool = False
+    session: str = "REG"
+    timestamp: float = 0
+    age_label: str = "--"
+
+    @property
+    def age_color(self) -> tuple[int, int, int]:
+        if self.age_label == "--":
+            return GREY
+        if self.age_label.endswith("M"):
+            return UP if int(self.age_label[:-1]) < 15 else AMBER
+        return DOWN
 
     @property
     def ticker(self) -> str:
@@ -75,7 +89,8 @@ class StockReader:
         self.symbols = symbols
         self.seconds_per_stock = seconds_per_stock
         self.refresh_seconds = refresh_seconds
-        self._fetch = fetch or fetch_quotes
+        self.extended_hours = False
+        self._fetch = fetch or (lambda symbols: fetch_quotes(symbols, self.extended_hours))
         self._now = now
         self._started = None
         self._quotes: dict[str, StockQuote] = {}
@@ -105,7 +120,13 @@ class StockReader:
         age = None if self._fetched_at is None else self._now() - self._fetched_at
         stale = age is None or age > max(STALE_SECONDS, 3 * self.refresh_seconds)
         latest = self._quotes
-        return tuple(replace(latest.get(symbol, StockQuote(symbol)), stale=stale) for symbol in self.symbols)
+        now = time.time()
+        result = []
+        for symbol in self.symbols:
+            quote = latest.get(symbol, StockQuote(symbol))
+            label = format_quote_age(quote.timestamp, now) if self.extended_hours else "--"
+            result.append(replace(quote, stale=stale, age_label=label))
+        return tuple(result)
 
     def _refresh(self) -> None:
         self._attempted_at = self._now()
@@ -121,18 +142,64 @@ class StockReader:
         if self._failed:
             print("stock quotes restored", flush=True)
         self._failed = False
-        self._quotes = {**self._quotes, **quotes}
+        self._quotes = {
+            **self._quotes,
+            **{s: q for s, q in quotes.items() if s not in self._quotes or q.timestamp >= self._quotes[s].timestamp},
+        }
         self._fetched_at = self._now()
 
 
-def fetch_quotes(symbols: tuple[str, ...]) -> dict[str, StockQuote]:
+def fetch_quotes(symbols: tuple[str, ...], extended_hours: bool = False) -> dict[str, StockQuote]:
     query = urlencode({"symbols": ",".join(symbols), "range": "1d", "interval": "5m"})
+    if extended_hours:
+        query += "&includePrePost=true"
     request = Request(f"{QUOTE_URL}?{query}", headers={"User-Agent": "Mozilla/5.0"})
     with urlopen(request, timeout=10) as response:
-        return parse_quotes(json.loads(response.read(4_000_000)))
+        return parse_quotes(json.loads(response.read(4_000_000)), extended_hours)
 
 
-def parse_quotes(data: object) -> dict[str, StockQuote]:
+def bar_session(timestamp: float, meta: dict) -> str | None:
+    periods = as_dict(meta.get("currentTradingPeriod"))
+    for name, label in (("regular", "REG"), ("pre", "PRE"), ("post", "POST"), ("overnight", "OVN")):
+        period = as_dict(periods.get(name))
+        start, end = number(period.get("start")), number(period.get("end"))
+        if start and end and start <= timestamp < end:
+            return label
+    # Some US feeds include overnight trades outside their published pre/post ranges.
+    if meta.get("exchangeTimezoneName") == "America/New_York" and meta.get("hasPrePostMarketData"):
+        local = datetime.fromtimestamp(timestamp, ZoneInfo("America/New_York"))
+        if (local.hour >= 20 and local.weekday() in (6, 0, 1, 2, 3)) or (local.hour < 4 and local.weekday() < 5):
+            return "OVN"
+    return None
+
+
+def latest_session_quote(regular: StockQuote, chart: dict, closes: list) -> StockQuote:
+    meta = chart["meta"]
+    best = regular
+    history = []
+    last_session = None
+    for stamp, close in zip(chart.get("timestamp") or [], closes):
+        stamp, close = number(stamp), number(close)
+        if not stamp or not close or stamp <= regular.timestamp:
+            continue
+        session = bar_session(stamp, meta)
+        if session != last_session:
+            history = []
+            last_session = session
+        if session in ("PRE", "POST", "OVN"):
+            history.append(close)
+            if stamp >= best.timestamp:
+                best = StockQuote(regular.symbol, close, regular.price, tuple(history), session=session, timestamp=stamp)
+    for prefix, session in (("pre", "PRE"), ("post", "POST"), ("overnight", "OVN")):
+        stamp = number(meta.get(prefix + "MarketTime"))
+        price = number(meta.get(prefix + "MarketPrice"))
+        if stamp and price and stamp > regular.timestamp and stamp >= best.timestamp:
+            points = best.history if best.session == session else ()
+            best = StockQuote(regular.symbol, price, regular.price, points, session=session, timestamp=stamp)
+    return best
+
+
+def parse_quotes(data: object, extended_hours: bool = False) -> dict[str, StockQuote]:
     quotes = {}
     for result in as_dict(as_dict(data).get("spark")).get("result") or []:
         try:
@@ -144,7 +211,12 @@ def parse_quotes(data: object) -> dict[str, StockQuote]:
             previous = number(meta.get("previousClose")) or number(meta.get("chartPreviousClose"))
             closes = as_dict(as_dict(chart.get("indicators")).get("quote", [{}])[0]).get("close") or []
             history = tuple(value for value in map(number, closes) if value is not None)
-            quotes[result["symbol"]] = StockQuote(result["symbol"], price, previous, history)
+            regular = StockQuote(result["symbol"], price, previous, history)
+            if extended_hours:
+                regular = replace(regular, timestamp=number(meta.get("regularMarketTime")) or 0)
+                if regular.timestamp:
+                    regular = latest_session_quote(regular, chart, closes)
+            quotes[result["symbol"]] = regular
         except (AttributeError, IndexError, KeyError, TypeError):
             continue
     return quotes
@@ -152,6 +224,18 @@ def parse_quotes(data: object) -> dict[str, StockQuote]:
 
 def number(value: object) -> float | None:
     return float(value) if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
+
+
+def format_quote_age(timestamp: float, now: float) -> str:
+    if timestamp <= 0 or timestamp > now:
+        return "--"
+    minutes = int((now - timestamp) // 60)
+    if minutes < 60:
+        return f"{minutes}M"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}H"
+    return f"{hours // 24}D"
 
 
 def format_price(price: float) -> str:
@@ -171,8 +255,15 @@ def draw_stock(quote: StockQuote, size: tuple[int, int]) -> Image.Image:
     text_color = GREY if quote.stale else WHITE
 
     draw_text_unclipped(draw, quote.ticker[: 7 if wide else 8], 0, 1 if wide else 0, text_color)
+    chart_left = 30
+    if wide and quote.price is not None:
+        label = f"{quote.session} {quote.age_label}"
+        chart_left = max(chart_left, measure_text(label) + 1)
+        draw_text_unclipped(draw, quote.session, 0, 6, GREY if quote.stale else AMBER)
+        age_x = measure_text(label) - measure_text(quote.age_label)
+        draw_text_unclipped(draw, quote.age_label, age_x, 6, quote.age_color)
     price = "--" if quote.price is None else format_price(quote.price)
-    draw_text_unclipped(draw, price, 0, 10 if wide else 7, text_color)
+    draw_text_unclipped(draw, price, 0, 11 if wide else 7, text_color)
     if change is not None:
         percent = f"{abs(change):.2f}%" if abs(change) < 100 else f"{abs(change):.0f}%"
         y = 1 if wide else 14
@@ -182,7 +273,7 @@ def draw_stock(quote: StockQuote, size: tuple[int, int]) -> Image.Image:
         draw.line((x - 6, base, x - 2, base), fill=color)
         draw.line((x - 5, y + 2, x - 3, y + 2), fill=color)
         draw.point((x - 4, tip), fill=color)
-    draw_chart(draw, quote, (30, 8, 63, 15) if wide else (0, 21, 31, 31), color, dim)
+    draw_chart(draw, quote, (chart_left, 8, 63, 15) if wide else (0, 21, 31, 31), color, dim)
     return image
 
 
@@ -207,13 +298,17 @@ def draw_ticker_item(quote: StockQuote, height: int) -> Image.Image:
     parts = [(quote.ticker, WHITE), ("--" if quote.price is None else format_price(quote.price), PRICE)]
     if change is not None:
         parts.append((f"{change:+.2f}%", DOWN if change < 0 else UP))
+    if quote.stale:
+        parts = [(text, GREY) for text, _ in parts]
+    if height == 16 and quote.price is not None:
+        parts[2:2] = [(quote.session, GREY if quote.stale else AMBER), (quote.age_label, quote.age_color)]
     widths = [math.ceil(font.getlength(text)) for text, _ in parts]
     image = Image.new("RGB", (sum(widths) + SLIDE_SPACE * (len(parts) - 1) + SLIDE_GAP, height))
     draw = ImageDraw.Draw(image)
     draw.fontmode = "1"  # Smoothed edges look blurry on LEDs.
     x = 0
     for (text, color), width in zip(parts, widths):
-        draw.text((x, height // 2 + 4), text, font=font, fill=GREY if quote.stale else color, anchor="ls")
+        draw.text((x, height // 2 + 4), text, font=font, fill=color, anchor="ls")
         x += width + SLIDE_SPACE
     return image
 

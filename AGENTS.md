@@ -5,7 +5,8 @@
 - Start in the repository root with Python 3.11+ and the editable install in `.venv`. See [Quick Start](README.md#quick-start).
 - Check `git status -sb` and `git diff -- config.toml` before switching branches or staging. The display selector writes manual choices into this tracked file. Preserve local changes and stage settings only when intended.
 - Use `.venv/bin/pixelpet run --dry-run --once --theme classic --mode rate_limits` for a single render without Bluetooth. A stream tick emits one PNG. Use `--playback gif` to inspect the full animation.
-- Read [pixelhelp.txt](pixelhelp.txt) for the local shortcuts. Shell aliases and the macOS login plist live outside this repository.
+- Read [pixelhelp.txt](pixelhelp.txt) for the local shortcuts. The sourceable Zsh functions live in `scripts/pixelpet.zsh`. The user's checkout paths and macOS login plist live outside this repository.
+- The 64×16 B.K. Light panel is configured as `wide` (BLE name `LED_BLE_C8671CDF`). See [addresses.txt](addresses.txt) for the last discovered UUID. Run `pixelpet scan` again if it stops connecting.
 
 ## High-value commands
 - Run from source with imports working: `PYTHONPATH=src python -m pixelpet.cli <subcommand>`.
@@ -21,6 +22,7 @@
 ## Display modes and themes
 
 - `config.py` defines `THEMES` in cycling order and `LIVE_THEMES` for animated Codex displays. `scripts/select_display.sh` uses that order for `next`. Update [pixelhelp.txt](pixelhelp.txt) and [README.md](README.md) with new choices.
+- The ten dedicated 64×16 animations are registered in `wide_themes.WIDE_THEMES`: radar, bot, peaks, lighthouse, jelly, rocket, cat, terminal, reactor and signal. The local `pixelwide` Zsh function selects them, with `pixelwide next` cycling through the ten in order. The standard selector (`scripts/select_display.sh wide <theme>`) accepts all 19 themes.
 - In `pet` mode, `state_reader_for_config` uses the selected assistant backends. Composite selection groups approval and input first, then sorts by update time and status priority.
 - In `rate_limits` mode, `[limits] backend` selects Codex or Claude. Static themes read `codex_rate_limits.py` or `claude_rate_limits.py` directly. Animated themes read the same assistant's state plus a separate quota snapshot. `pixelpet status` defaults to pet mode. With explicit rate-limit mode it prints the selected reader's result.
 - `CodexRateLimitReader` scans active and archived rollouts for account token-count events. Codex displays remaining percentages and Claude displays used ones: render `RateLimits.short_shown` / `weekly_shown`, and use `*_remaining` only for warning colors. Keep expired and missing windows distinct from zero remaining. Reset countdowns change independently of new log writes.
@@ -49,5 +51,6 @@
 ## Scripts and assets
 - Startup scripts use the editable install in `.venv`. See [Quick Start](README.md#quick-start) to rebuild it after a Python upgrade.
 - `scripts/start_pixelpet.sh` uses `.pixelpet/pixelpet.pid` and `.pixelpet/pixelpet.log`. Check for an existing `com.pixelpet.chatgpt` job before starting another process. `scripts/stop_pixelpet.sh` handles both launch methods.
+- On the local Mac, a separate wide-panel session may be running under `com.pixelpet.wide`. Check both launch jobs before connecting to the wide panel. The Zsh functions use `PIXELPET_SQUARE_ROOT` and `PIXELPET_WIDE_ROOT` to route selections, status, and stop commands to the correct checkout. Distinct roots allow simultaneous sessions.
 - `display_status.py` publishes `.pixelpet/display.status` after a successful tick. It checks the recorded PID when reporting settings. This is a snapshot, not an independent Bluetooth probe.
 - Built-in asset generation rewrites `assets/pets/dino/gifs` and `assets/pets/hal/gifs` via `scripts/generate_builtin_dino.py` and `scripts/generate_builtin_hal.py`.

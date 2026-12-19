@@ -15,7 +15,7 @@ stream_frame_ms = 50
 # LED_BLE_F16C3591 (previous UUID: 7D157B3A-F9F5-06B7-DEC5-A962DAAB7E72)
 "2" = "302B68A4-AED5-18B0-39D6-0C817C63D82C"
 # LED_BLE_C8671CDF (B.K. Light 64x16)
-wide = "58CD31FB-80C7-0633-5BEA-8ADD112C4900"
+wide = "ACBAAF3E-8F90-0589-420E-B8184B15D988"
 
 [schedule.day]
 start = "07:00"
@@ -66,3 +66,6 @@ db_path = "/Users/martin/.local/share/opencode/opencode.db"
 
 [vscode]
 user_dir = "/Users/martin/Library/Application Support/Code"
+
+[stocks]
+symbols = ["PLTR", "APA", "SMCI", "NVDA", "MSFT", "CRWD", "COIN", "NOW", "AVGO", "INTC", "HOOD", "MRVL", "MU", "VUSA.AS", "SEC0.DE"]
