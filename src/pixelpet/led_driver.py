@@ -6,10 +6,29 @@ from typing import Any
 
 SQUARE_SIZE = (32, 32)
 WIDE_SIZE = (64, 16)
+DISCONNECT_TIMEOUT = 5
+IMAGE_TIMEOUT = 15
+GIF_TIMEOUT = 120
 
 
 class DisplayError(RuntimeError):
     pass
+
+
+class DisplayConnectionError(DisplayError):
+    """The panel is unreachable, which may be temporary."""
+
+
+def describe(exc: Exception) -> str:
+    return str(exc) or type(exc).__name__
+
+
+async def close_client(client: Any) -> None:
+    # A lost link can make a clean disconnect fail or hang.
+    try:
+        await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT)
+    except Exception:
+        pass
 
 
 class PixelDisplay:
@@ -40,7 +59,9 @@ class PixelDisplay:
         try:
             await client.connect()
         except Exception as exc:
-            raise DisplayError(f"Could not connect to display {self.address}: {exc}") from exc
+            # A half-open link would keep the panel from advertising again.
+            await close_client(client)
+            raise DisplayConnectionError(f"Could not connect to display {self.address}: {describe(exc)}") from exc
         try:
             info = client.get_device_info()
             width = int(getattr(info, "width", 0) or 0)
@@ -50,10 +71,10 @@ class PixelDisplay:
             if self.brightness is not None:
                 await client.set_brightness(int(self.brightness))
         except Exception as exc:
-            await client.disconnect()
+            await close_client(client)
             if isinstance(exc, DisplayError):
                 raise
-            raise DisplayError(f"Could not initialize display {self.address}: {exc}") from exc
+            raise DisplayConnectionError(f"Could not initialize display {self.address}: {describe(exc)}") from exc
         if width > 0 and height > 0:
             self.size = (width, height)
         self._client = client
@@ -61,8 +82,8 @@ class PixelDisplay:
     async def disconnect(self) -> None:
         if self._client is None:
             return
-        await self._client.disconnect()
-        self._client = None
+        client, self._client = self._client, None
+        await close_client(client)
 
     async def blank(self, cache_dir: Path) -> None:
         from PIL import Image
@@ -82,12 +103,14 @@ class PixelDisplay:
         async with self._lock:
             try:
                 if self.save_slot is not None and self.save_slot > 0:
-                    await self._client.send_image(str(path), resize_method="fit", save_slot=self.save_slot)
+                    await asyncio.wait_for(
+                        self._client.send_image(str(path), resize_method="fit", save_slot=self.save_slot), GIF_TIMEOUT
+                    )
                     await self._client.show_slot(self.save_slot)
                 else:
-                    await self._client.send_image(str(path), resize_method="fit")
+                    await asyncio.wait_for(self._client.send_image(str(path), resize_method="fit"), GIF_TIMEOUT)
             except Exception as exc:
-                raise DisplayError(f"Could not send GIF to display: {path}: {exc}") from exc
+                raise DisplayConnectionError(f"Could not send GIF to display: {path}: {describe(exc)}") from exc
 
     async def show_image(self, path: Path) -> None:
         if self._client is None:
@@ -96,9 +119,9 @@ class PixelDisplay:
             raise DisplayError("Display client is not connected.")
         async with self._lock:
             try:
-                await self._client.send_image(str(path), resize_method="fit")
+                await asyncio.wait_for(self._client.send_image(str(path), resize_method="fit"), IMAGE_TIMEOUT)
             except Exception as exc:
-                raise DisplayError(f"Could not send image to display: {path}: {exc}") from exc
+                raise DisplayConnectionError(f"Could not send image to display: {path}: {describe(exc)}") from exc
 
 
 class DryRunDisplay:

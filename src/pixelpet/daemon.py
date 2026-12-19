@@ -87,7 +87,12 @@ class PixelPetDaemon:
         finally:
             await self.display.disconnect()
 
-    async def reconfigure(self, config: RuntimeConfig, pet: PetPack) -> None:
+    async def drop_connection(self) -> None:
+        """Forget a failed link and whatever the panel was showing."""
+        await self.display.disconnect()
+        self.last_render_key = None
+
+    async def reconfigure(self, config: RuntimeConfig, pet: PetPack, *, connect: bool = True) -> None:
         display_changed = display_signature(config) != display_signature(self.config)
         reader_changed = reader_signature(config) != reader_signature(self.config)
         playback_changed = config.playback != self.config.playback
@@ -100,7 +105,9 @@ class PixelPetDaemon:
         if display_changed:
             old_display = self.display
             next_display = display_for_config(config)
-            if config.address != self.config.address and isinstance(old_display, PixelDisplay):
+            if not connect:
+                await old_display.disconnect()
+            elif config.address != self.config.address and isinstance(old_display, PixelDisplay):
                 await next_display.connect()
                 try:
                     await old_display.blank(self.config.marquee.cache_dir)
