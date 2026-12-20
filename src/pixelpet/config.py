@@ -15,7 +15,8 @@ LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code")
 DISPLAY_MODES = ("pet", "rate_limits", "stocks")
 MAX_STOCKS = 20
 LIVE_THEMES = ("hal", "radar", "bot", "peaks", "lighthouse", "jelly", "rocket", "cat", "terminal", "reactor", "signal")
-THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", *LIVE_THEMES)
+QUOTA_THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", *LIVE_THEMES)
+THEMES = (*QUOTA_THEMES, "now_playing")
 
 
 class ConfigError(ValueError):

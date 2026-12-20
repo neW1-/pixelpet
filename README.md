@@ -109,7 +109,7 @@ the selected pet with the assistant status and both percentages.
 
 ### macOS shortcuts and scheduling
 
-The [shortcut guide](pixelhelp.txt) lists all 19 themes in cycle order. The aliases are local shell settings. To install them, set `PIXELPET_ROOT` to your checkout in `~/.zshrc` and add the following lines, then open a new shell.
+The [shortcut guide](pixelhelp.txt) lists all 20 themes in cycle order. The aliases are local shell settings. To install them, set `PIXELPET_ROOT` to your checkout in `~/.zshrc` and add the following lines, then open a new shell.
 
 ```bash
 PIXELPET_ROOT="$HOME/Documents/ChatGPT/Pixelpet"
@@ -303,3 +303,7 @@ OpenCode status mapping uses the existing PixelPet states:
 - no active or recent session -> `idle`
 
 See [AGENTS.md](AGENTS.md) for implementation guidance, [ideas.md](ideas.md) for the backlog and [plan.md](plan.md) for the original design.
+
+### Now Playing
+
+Choose `pixel1 now_playing`, `pixel2 now_playing` or `scripts/select_display.sh wide now_playing` to show the active macOS system Now Playing session (Music, Spotify, browsers and other media apps). Install the system metadata reader with `brew install media-control`. The active application's icon identifies the source. When a matching YouTube tab is detected in Safari or a supported Chromium browser, the YouTube icon is shown instead; macOS may request browser automation permission. Artwork supplied by the active player appears beside the title and artist on Wide and above them on square panels. Text scrolls when needed, with a playback indicator and a progress bar showing how much of the track has played. The active player must publish media information to macOS Now Playing.

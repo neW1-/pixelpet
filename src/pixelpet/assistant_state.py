@@ -76,6 +76,9 @@ class StatusSnapshot:
     backend: str | None = None
     rate_limits: RateLimits | None = None
     stock: StockQuote | None = None
+    artwork: bytes | None = None
+    app_icon: bytes | None = None
+    playback_progress: float | None = None
 
 
 class StatusReader(Protocol):

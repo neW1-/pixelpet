@@ -12,9 +12,9 @@ PixelPet  |  Zsh shortcuts
 Try "pixel1 jumbo" or "pixel2 ember". Omit the theme to reuse the saved
 manual theme. Manual selection stays active until you run pixelauto.
 
-Both LEDs share one theme cycle. After signal, it returns to classic.
+Both LEDs share one theme cycle. After now_playing, it returns to classic.
   classic > dusk > minimal > bars > jumbo > ember > battery > orbit > hal > radar > bot > peaks
-  > lighthouse > jelly > rocket > cat > terminal > reactor > signal
+  > lighthouse > jelly > rocket > cat > terminal > reactor > signal > now_playing
 
 Themes
   classic   Labels and solid bars       dusk      Warm amber with labels
@@ -36,6 +36,8 @@ below (short then weekly). Idle mode labels both windows.
   signal      Animated waveform
 These three scroll Codex status, activity and thread title. H and W on
 the left show the remaining short and weekly percentages.
+
+  now_playing  System Now Playing media and artist with playback indicator
 
 On the eight static themes, the top half shows the short window and the bottom half shows the week.
 Each percentage is the quota left. The timer shows time until reset.

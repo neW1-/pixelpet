@@ -17,6 +17,7 @@ from .detail_themes import PANELS, render_panel
 from .live_themes import render_live
 from .led_driver import SQUARE_SIZE, WIDE_SIZE, DryRunDisplay, PixelDisplay
 from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_status_gif
+from .now_playing import NowPlayingReader, render_music
 from .opencode_state import OpencodeStateReader
 from .pet_pack import PetPack
 from .playback import FrameSequence, gif_frame_sequence
@@ -213,9 +214,15 @@ class PixelPetDaemon:
     async def stream_frame(self, snapshot: StatusSnapshot, rendered: RenderedGif) -> None:
         render_changed = rendered.key != self.last_render_key
         if self.stream_sequence is None or self.stream_render_key != rendered.key:
+            same_music_track = (
+                snapshot.backend == "now_playing"
+                and self.stream_render_key is not None
+                and self.stream_render_key.rsplit("-", 1)[0] == rendered.key.rsplit("-", 1)[0]
+            )
             self.stream_sequence = gif_frame_sequence(rendered.path, rendered.key, self.config.marquee.cache_dir)
             self.stream_render_key = rendered.key
-            self.stream_frame_index = 0
+            if not same_music_track:
+                self.stream_frame_index = 0
 
         frame = self.stream_sequence.frames[self.stream_frame_index % len(self.stream_sequence.frames)]
         await self.display.show_image(frame)
@@ -228,7 +235,7 @@ class PixelPetDaemon:
 
     @property
     def static_limits(self) -> bool:
-        return self.config.display_mode == "rate_limits" and self.config.theme not in LIVE_THEMES
+        return self.config.display_mode == "rate_limits" and self.config.theme not in (*LIVE_THEMES, "now_playing")
 
     def sleep_seconds(self) -> float:
         if self.config.display_mode == "stocks":
@@ -240,6 +247,8 @@ class PixelPetDaemon:
 
     def render(self, snapshot: StatusSnapshot) -> RenderedGif:
         size = getattr(self.display, "size", SQUARE_SIZE)
+        if self.config.display_mode == "rate_limits" and self.config.theme == "now_playing":
+            return render_music(snapshot, self.config.marquee.cache_dir, size)
         if snapshot.stock is not None:
             return render_stock(snapshot.stock, self.config.marquee.cache_dir, size)
         limits = None
@@ -343,6 +352,8 @@ def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
 def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
     if config.display_mode == "stocks":
         return StockReader(config.stock_symbols, config.stock_seconds, config.stock_refresh_seconds)
+    if config.display_mode == "rate_limits" and config.theme == "now_playing":
+        return NowPlayingReader()
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
         return build_state_reader(config.limits_backend, config)
     if config.display_mode == "rate_limits":
@@ -376,6 +387,7 @@ def display_signature(config: RuntimeConfig) -> tuple[bool, str | None, int | No
 def reader_signature(config: RuntimeConfig) -> tuple:
     return (
         config.theme in LIVE_THEMES,
+        config.theme == "now_playing",
         config.display_mode,
         config.stock_symbols,
         config.stock_seconds,
