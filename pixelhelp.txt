@@ -82,3 +82,10 @@ Default schedule (local time)
   22:00   LED 2   minimal    8% brightness
 
 Edit [schedule.day] and [schedule.night] in the project config.toml.
+
+Hermes agent pets (HAL-style quota and activity details)
+  hermes           Automatically follows the active Hermes profile
+                   Scrolls agent, model, activity and idle reset timers
+                   Returns to the Nous girl after completion
+  hermes-orchestrator  hermes-engineer  hermes-researcher
+  hermes-analyst       hermes-reviewer  hermes-writer  hermes-bills

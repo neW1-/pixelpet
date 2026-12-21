@@ -11,17 +11,18 @@ from .assistant_state import RateLimits, StatusReader, StatusSnapshot
 from .claude_rate_limits import ClaudeRateLimitReader
 from .claude_state import ClaudeStateReader
 from .hermes_state import HermesStateReader
+from .hermes_display import render_hermes_pet
 from .hermes_rate_limits import HermesRateLimitReader
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
-from .config import LIVE_THEMES, DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
+from .config import HERMES_THEMES, LIVE_THEMES, DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
 from .detail_themes import PANELS, render_panel
 from .live_themes import render_live
 from .led_driver import SQUARE_SIZE, WIDE_SIZE, DryRunDisplay, PixelDisplay
 from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_status_gif
 from .now_playing import NowPlayingReader, render_music
 from .opencode_state import OpencodeStateReader
-from .pet_pack import PetPack
+from .pet_pack import PetPack, load_pet
 from .playback import FrameSequence, gif_frame_sequence
 from .rate_limit_display import render_rate_limits
 from .status import Status, status_priority
@@ -239,7 +240,7 @@ class PixelPetDaemon:
 
     @property
     def static_limits(self) -> bool:
-        return self.config.display_mode == "rate_limits" and self.config.theme not in (*LIVE_THEMES, "now_playing")
+        return self.config.display_mode == "rate_limits" and self.config.theme not in (*LIVE_THEMES, *HERMES_THEMES, "now_playing")
 
     def sleep_seconds(self) -> float:
         if self.config.display_mode == "stocks":
@@ -264,11 +265,20 @@ class PixelPetDaemon:
             if self.limit_reader is None:
                 self.limit_reader = limit_reader_for_config(self.config)
             reader = self.limit_reader
-            if snapshot.backend == "hermes" and self.config.limits_backend != "hermes_agent":
+            if snapshot.backend == "hermes" and self.config.limits_backend != "hermes_agent" and self.config.theme not in HERMES_THEMES:
                 if self.hermes_limit_reader is None:
                     self.hermes_limit_reader = HermesRateLimitReader(self.config.hermes_home)
                 reader = self.hermes_limit_reader
             limits = reader.current_status().rate_limits or RateLimits()
+            if self.config.theme in HERMES_THEMES:
+                role = self.config.theme.removeprefix("hermes-")
+                if self.config.theme == "hermes":
+                    role = "hermes" if snapshot.status == Status.IDLE else (snapshot.title or "hermes").lower()
+                    if f"hermes-{role}" not in HERMES_THEMES:
+                        role = "hermes"
+                pet = load_pet(f"hermes-{role}", self.config.assets_dir)
+                return render_hermes_pet(pet.gif_for(snapshot.status), role, snapshot, limits,
+                                         self.config.marquee.cache_dir, size)
             if size == WIDE_SIZE:
                 if self.config.theme in WIDE_THEMES:
                     return render_wide_theme(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
@@ -355,7 +365,7 @@ def build_state_reader(backend: str, config: RuntimeConfig) -> StatusReader:
 
 
 def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
-    if config.limits_backend == "hermes_agent":
+    if config.theme in HERMES_THEMES or config.limits_backend == "hermes_agent":
         return HermesRateLimitReader(config.hermes_home)
     if config.limits_backend == "claude_code":
         return ClaudeRateLimitReader(config.claude_home)
@@ -367,6 +377,8 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
         return StockReader(config.stock_symbols, config.stock_seconds, config.stock_refresh_seconds)
     if config.display_mode == "rate_limits" and config.theme == "now_playing":
         return NowPlayingReader()
+    if config.display_mode == "rate_limits" and config.theme in HERMES_THEMES:
+        return HermesStateReader(config.hermes_home, min(config.done_timeout_seconds, 5))
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
         reader = build_state_reader(config.limits_backend, config)
         if config.limits_backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
@@ -420,6 +432,7 @@ def display_signature(config: RuntimeConfig) -> tuple[bool, str | None, int | No
 def reader_signature(config: RuntimeConfig) -> tuple:
     return (
         config.theme in LIVE_THEMES,
+        config.theme in HERMES_THEMES,
         config.theme == "now_playing",
         config.display_mode,
         config.stock_symbols,

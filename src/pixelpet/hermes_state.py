@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sqlite3
 import time
+from dataclasses import replace
 from contextlib import closing
 from pathlib import Path
 
@@ -29,32 +31,90 @@ def gateway_work(home: Path) -> list[dict]:
     return []
 
 
-def latest_session(home: Path) -> tuple[float, str] | None:
+def latest_session(home: Path) -> tuple[float, str, str | None] | None:
     path = home / "state.db"
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
             activity = "COALESCE(last_activity_at, ended_at, started_at)" if "last_activity_at" in columns else "COALESCE(ended_at, started_at)"
+            model = "model" if "model" in columns else "NULL"
             row = db.execute(
-                f"SELECT {activity}, id FROM sessions WHERE message_count > 0 ORDER BY 1 DESC LIMIT 1"
+                f"SELECT {activity}, id, {model} FROM sessions WHERE message_count > 0 ORDER BY 1 DESC LIMIT 1"
             ).fetchone()
             return row
     except (sqlite3.Error, ValueError):
         return None
 
 
+def session_model(home: Path, identifier: str) -> str | None:
+    if not identifier:
+        return None
+    try:
+        path = home / "state.db"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            if "model" not in columns:
+                return None
+            match = "id = ? OR session_key = ?" if "session_key" in columns else "id = ?"
+            args = (identifier, identifier) if "session_key" in columns else (identifier,)
+            row = db.execute(
+                f"SELECT model FROM sessions WHERE ({match}) AND model IS NOT NULL "
+                "ORDER BY started_at DESC LIMIT 1", args
+            ).fetchone()
+            return row[0] if row else None
+    except (sqlite3.Error, ValueError):
+        return None
+
+
+def kanban_work(home: Path, now: float) -> list[StatusSnapshot]:
+    """Read live claimed worker runs, which can run outside the gateway process."""
+    snapshots = []
+    paths = [home / "kanban.db", *sorted((home / "kanban" / "boards").glob("*/kanban.db"))]
+    for path in paths:
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+                rows = db.execute(
+                    "SELECT t.assignee, t.session_id, t.model_override, r.worker_pid "
+                    "FROM tasks t JOIN task_runs r ON r.id = t.current_run_id "
+                    "WHERE t.status = 'running' AND r.ended_at IS NULL AND r.worker_pid > 0 "
+                    "AND t.assignee IS NOT NULL"
+                ).fetchall()
+        except (sqlite3.Error, ValueError):
+            continue
+        for role, session_id, override, pid in rows:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            except PermissionError:
+                pass
+            role = str(role).rstrip("~")
+            profile = home / "profiles" / role
+            model = session_model(profile, session_id or "") or session_model(home, session_id or "") or override
+            snapshots.append(StatusSnapshot(Status.WORKING, f"{role}: kanban", title=role,
+                                            thread_id=session_id, activity=f"{role} kanban",
+                                            updated_at_ms=int(now * 1000), backend="hermes", model=model))
+    return snapshots
+
+
 class HermesStateReader:
     def __init__(self, home: Path, done_timeout_seconds: float = 30) -> None:
         self.home = home.expanduser().absolute()
         self.done_timeout_seconds = done_timeout_seconds
+        self._previous_active: StatusSnapshot | None = None
+        self._finished_at: float | None = None
 
     def current_status(self) -> StatusSnapshot:
         now = time.time()
         homes = [self.home, *sorted((self.home / "profiles").glob("*"))]
         active = []
         last = None
+        default_model = None
         for home in homes:
             profile = "Hermes" if home == self.home else home.name
+            session = latest_session(home)
+            if home == self.home and session:
+                default_model = session[2]
             for unit in gateway_work(home):
                 if not isinstance(unit, dict):
                     continue
@@ -70,17 +130,45 @@ class HermesStateReader:
                 status = Status.NEEDS_INPUT if waiting else Status.WORKING
                 if waiting:
                     activity = "waiting"
+                model = unit.get("model")
+                if not model:
+                    identifier = str(unit.get("session") or route)
+                    profile_path = self.home if name == "Hermes" else self.home / "profiles" / name
+                    model = session_model(profile_path, identifier) or session_model(home, identifier)
                 active.append(StatusSnapshot(status, f"{name}: {activity}", title=name,
                                              activity=f"{name} {activity}", updated_at_ms=int(now * 1000),
-                                             backend="hermes"))
-            session = latest_session(home)
+                                             backend="hermes", model=str(model) if model else None))
             if session and (last is None or session[0] > last[0]):
                 last = (*session, profile)
+        # Prefer gateway telemetry for a profile that already has an identified live model.
+        gateway_profiles = {snap.title for snap in active if snap.model}
+        active.extend(snap for snap in kanban_work(self.home, now) if snap.title not in gateway_profiles)
         if active:
-            return max(active, key=lambda snap: snap.status == Status.NEEDS_INPUT)
+            # All concurrent agents get a turn, with waiting agents taking precedence.
+            unique = {}
+            for snap in active:
+                previous = unique.get(snap.title)
+                if previous is None or (snap.status == Status.NEEDS_INPUT, bool(snap.model)) > (
+                    previous.status == Status.NEEDS_INPUT, bool(previous.model)
+                ):
+                    unique[snap.title] = snap
+            waiting = [snap for snap in unique.values() if snap.status == Status.NEEDS_INPUT]
+            choices = sorted(waiting or unique.values(), key=lambda snap: (snap.title or "", snap.model or ""))
+            self._previous_active = choices[int(now // 12) % len(choices)]
+            self._finished_at = None
+            return self._previous_active
+        if self._previous_active is not None:
+            if self._finished_at is None:
+                self._finished_at = now
+            if now - self._finished_at < self.done_timeout_seconds:
+                return replace(self._previous_active, status=Status.DONE,
+                               reason="Hermes work finished", activity=None,
+                               updated_at_ms=int(self._finished_at * 1000))
+            self._previous_active = None
         if last:
-            timestamp, session_id, profile = last
+            timestamp, session_id, model, profile = last
             status = Status.DONE if now - timestamp < self.done_timeout_seconds else Status.IDLE
             return StatusSnapshot(status, f"{profile}: last used", session_id, profile,
-                                  int(timestamp * 1000), backend="hermes")
-        return StatusSnapshot(Status.IDLE, "No Hermes activity", backend="hermes")
+                                  int(timestamp * 1000), backend="hermes",
+                                  model=default_model if status == Status.IDLE else model)
+        return StatusSnapshot(Status.IDLE, "No Hermes activity", backend="hermes", model=default_model)
