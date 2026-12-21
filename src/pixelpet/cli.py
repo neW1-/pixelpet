@@ -66,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--limits-backend", choices=LIMITS_BACKENDS, help="Assistant shown in rate-limit mode.")
     run.add_argument("--codex-home", type=Path, help="Codex home directory.")
     run.add_argument("--claude-home", type=Path, help="Claude Code config directory.")
+    run.add_argument("--hermes-home", type=Path, help="Hermes Agent home directory.")
     run.add_argument("--opencode-db-path", type=Path, help="OpenCode SQLite database path.")
     run.add_argument("--vscode-user-dir", type=Path, help="VS Code user data directory.")
     run.add_argument("--poll-seconds", type=float, help="Polling interval.")
@@ -82,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--limits-backend", choices=LIMITS_BACKENDS, help="Assistant shown in rate-limit mode.")
     status.add_argument("--codex-home", type=Path, help="Codex home directory.")
     status.add_argument("--claude-home", type=Path, help="Claude Code config directory.")
+    status.add_argument("--hermes-home", type=Path, help="Hermes Agent home directory.")
     status.add_argument("--opencode-db-path", type=Path, help="OpenCode SQLite database path.")
     status.add_argument("--vscode-user-dir", type=Path, help="VS Code user data directory.")
     status.add_argument("--done-timeout-seconds", type=float, help="How long done stays visible.")
@@ -372,6 +374,7 @@ def _config_from_args(args: argparse.Namespace) -> RuntimeConfig:
         "limits_backend": getattr(args, "limits_backend", None),
         "codex_home": getattr(args, "codex_home", None),
         "claude_home": getattr(args, "claude_home", None),
+        "hermes_home": getattr(args, "hermes_home", None),
         "opencode_db_path": getattr(args, "opencode_db_path", None),
         "vscode_user_dir": getattr(args, "vscode_user_dir", None),
         "poll_seconds": getattr(args, "poll_seconds", None),

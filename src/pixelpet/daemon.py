@@ -10,6 +10,8 @@ from typing import Protocol
 from .assistant_state import RateLimits, StatusReader, StatusSnapshot
 from .claude_rate_limits import ClaudeRateLimitReader
 from .claude_state import ClaudeStateReader
+from .hermes_state import HermesStateReader
+from .hermes_rate_limits import HermesRateLimitReader
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
 from .config import LIVE_THEMES, DEFAULT_MARQUEE_SOURCES, MarqueeConfig, RuntimeConfig
@@ -60,6 +62,7 @@ class PixelPetDaemon:
     stream_render_key: str | None = None
     stream_frame_index: int = 0
     limit_reader: StatusReader | None = None
+    hermes_limit_reader: StatusReader | None = None
     stock_slider: StockSlider = field(default_factory=StockSlider)
     slide_send_seconds: float = 0.0
 
@@ -129,6 +132,7 @@ class PixelPetDaemon:
         self.state_reader = next_reader
         if reader_changed:
             self.limit_reader = None
+            self.hermes_limit_reader = None
             self.current_snapshot = None
             self.last_poll_at = None
         self.display = next_display
@@ -259,7 +263,12 @@ class PixelPetDaemon:
         if self.config.display_mode == "rate_limits":
             if self.limit_reader is None:
                 self.limit_reader = limit_reader_for_config(self.config)
-            limits = self.limit_reader.current_status().rate_limits or RateLimits()
+            reader = self.limit_reader
+            if snapshot.backend == "hermes" and self.config.limits_backend != "hermes_agent":
+                if self.hermes_limit_reader is None:
+                    self.hermes_limit_reader = HermesRateLimitReader(self.config.hermes_home)
+                reader = self.hermes_limit_reader
+            limits = reader.current_status().rate_limits or RateLimits()
             if size == WIDE_SIZE:
                 if self.config.theme in WIDE_THEMES:
                     return render_wide_theme(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
@@ -338,12 +347,16 @@ def build_state_reader(backend: str, config: RuntimeConfig) -> StatusReader:
             done_timeout_seconds=config.done_timeout_seconds,
             active_window_seconds=config.active_window_seconds,
         )
+    if backend == "hermes_agent":
+        return HermesStateReader(config.hermes_home, config.done_timeout_seconds)
     if backend == "claude_code":
         return ClaudeStateReader(config.claude_home, done_timeout_seconds=config.done_timeout_seconds)
     raise ValueError(f"Unknown assistant backend: {backend!r}")
 
 
 def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
+    if config.limits_backend == "hermes_agent":
+        return HermesRateLimitReader(config.hermes_home)
     if config.limits_backend == "claude_code":
         return ClaudeRateLimitReader(config.claude_home)
     return CodexRateLimitReader(config.codex_home)
@@ -355,8 +368,13 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
     if config.display_mode == "rate_limits" and config.theme == "now_playing":
         return NowPlayingReader()
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
-        return build_state_reader(config.limits_backend, config)
+        reader = build_state_reader(config.limits_backend, config)
+        if config.limits_backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
+            return CompositeStatusReader([(config.limits_backend, reader), ("hermes_agent", build_state_reader("hermes_agent", config))])
+        return reader
     if config.display_mode == "rate_limits":
+        if config.limits_backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
+            return RecentLimitReader(config)
         return limit_reader_for_config(config)
     readers: list[tuple[str, StatusReader]] = [
         (backend, build_state_reader(backend, config))
@@ -367,9 +385,24 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
     return CompositeStatusReader(readers)
 
 
+class RecentLimitReader:
+    def __init__(self, config: RuntimeConfig) -> None:
+        self.state = CompositeStatusReader([
+            (config.limits_backend, build_state_reader(config.limits_backend, config)),
+            ("hermes_agent", build_state_reader("hermes_agent", config)),
+        ])
+        self.regular = limit_reader_for_config(config)
+        self.hermes = HermesRateLimitReader(config.hermes_home)
+
+    def current_status(self) -> StatusSnapshot:
+        snapshot = self.state.current_status()
+        return (self.hermes if snapshot.source == "hermes_agent" else self.regular).current_status()
+
+
 def multi_status_sort_key(snapshot: StatusSnapshot) -> tuple[int, int, int]:
     urgent = snapshot.status in {Status.PERMISSION_REQUIRED, Status.NEEDS_INPUT}
-    return (1 if urgent else 0, snapshot.updated_at_ms or 0, status_priority(snapshot.status))
+    active = snapshot.status == Status.WORKING
+    return (2 if urgent else 1 if active else 0, snapshot.updated_at_ms or 0, status_priority(snapshot.status))
 
 
 def display_for_config(config: RuntimeConfig) -> Display:
@@ -396,6 +429,7 @@ def reader_signature(config: RuntimeConfig) -> tuple:
         config.limits_backend,
         config.codex_home,
         config.claude_home,
+        config.hermes_home,
         config.opencode_db_path,
         config.vscode_user_dir,
         config.done_timeout_seconds,

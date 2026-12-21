@@ -232,6 +232,29 @@ usage that Claude Code caches in `~/.claude.json` and makes no network requests.
 The percentages are only as recent as Claude Code's last refresh. After a window
 resets, its percentage shows dashes until Claude Code fetches new usage.
 
+## Hermes Agent
+
+Add `hermes_agent` to `[assistant].backend` to watch Hermes alongside Codex.
+Animated rate-limit themes show the active Hermes profile and its current tool
+or waiting state. When Hermes was used most recently, the display reads its
+Codex subscription quotas, including after Hermes becomes idle.
+
+```toml
+[assistant]
+backend = ["codex_desktop", "hermes_agent"]
+
+[hermes]
+home = "~/.hermes"
+```
+
+Set `[limits].backend = "hermes_agent"` to always use Hermes for rate-limit
+mode, or use `--limits-backend hermes_agent` temporarily. PixelPet calls
+`hermes usage --provider openai-codex --json` at most once per minute while
+showing Hermes limits. It uses Hermes' own login and converts used percentage
+to remaining percentage. The installed Hermes version must provide this command.
+Live activity comes from the local gateway control socket and recent activity
+from the default and named profiles' session databases.
+
 ## Stocks
 
 On the wide panel, each price carries a session label: `PRE` (premarket),
@@ -339,7 +362,7 @@ Pet mode accepts these backends.
   `~/.claude/sessions/*.json` and their transcripts under `~/.claude/projects`.
   Requires a Claude Code version that records a `status` in those session files.
 
-Set `backend` to one quoted name or a list. When watching several backends, pending approval and input requests take precedence. Within each group, the most recent update wins, with status priority breaking ties.
+Set `backend` to one quoted name or a list. When watching several backends, pending approval and input requests take precedence. Active work takes precedence over idle sessions. Within each group, the most recent update wins, with status priority breaking ties.
 
 ```toml
 [assistant]

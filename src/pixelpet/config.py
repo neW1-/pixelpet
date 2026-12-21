@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 
-ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot", "claude_code")
-LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code")
+ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot", "claude_code", "hermes_agent")
+LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code", "hermes_agent")
 DISPLAY_MODES = ("pet", "rate_limits", "stocks")
 MAX_STOCKS = 20
 LIVE_THEMES = ("hal", "radar", "bot", "peaks", "lighthouse", "jelly", "rocket", "cat", "terminal", "reactor", "signal")
@@ -25,6 +25,10 @@ class ConfigError(ValueError):
 
 def default_codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
+
+
+def default_hermes_home() -> Path:
+    return Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes")).expanduser()
 
 
 def default_claude_home() -> Path:
@@ -121,6 +125,7 @@ class RuntimeConfig:
     limits_backend: str = "codex_desktop"
     codex_home: Path = default_codex_home()
     claude_home: Path = default_claude_home()
+    hermes_home: Path = default_hermes_home()
     opencode_db_path: Path = default_opencode_db_path()
     vscode_user_dir: Path | None = None
     poll_seconds: float = 3.0
@@ -162,6 +167,7 @@ def load_config(path: Path | None = None, *, display_device: str | None = None) 
     limits = _table(data.get("limits"))
     codex = _table(data.get("codex"))
     claude = _table(data.get("claude"))
+    hermes = _table(data.get("hermes"))
     opencode = _table(data.get("opencode"))
     vscode = _table(data.get("vscode"))
     marquee = _table(data.get("marquee"))
@@ -189,6 +195,7 @@ assistant_backends=_assistant_backends(assistant.get("backend")),
         limits_backend=_limits_backend(limits.get("backend")),
         codex_home=_path(codex.get("home"), default_codex_home()),
         claude_home=_path(claude.get("home"), default_claude_home()),
+        hermes_home=_path(hermes.get("home"), default_hermes_home()),
         opencode_db_path=_path(opencode.get("db_path"), default_opencode_db_path()),
         vscode_user_dir=_optional_path(vscode.get("user_dir")),
         poll_seconds=_optional_float(daemon.get("poll_seconds"), default=3.0),
@@ -237,6 +244,7 @@ def merge_overrides(config: RuntimeConfig, **overrides: Any) -> RuntimeConfig:
         "limits_backend": config.limits_backend,
         "codex_home": config.codex_home,
         "claude_home": config.claude_home,
+        "hermes_home": config.hermes_home,
         "opencode_db_path": config.opencode_db_path,
         "vscode_user_dir": config.vscode_user_dir,
         "poll_seconds": config.poll_seconds,
@@ -425,6 +433,8 @@ def _assistant_backend(value: object) -> str:
         "copilot": "vscode_copilot",
         "claude": "claude_code",
         "claude-code": "claude_code",
+        "hermes": "hermes_agent",
+        "hermes-agent": "hermes_agent",
     }
     backend = aliases.get(backend, backend)
     if backend not in ASSISTANT_BACKENDS:

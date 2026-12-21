@@ -55,9 +55,9 @@ scroll_step_px = 2
 max_frames = 72
 
 [assistant]
-# One of codex_desktop / opencode_cli / vscode_copilot, or a list to watch
+# One of codex_desktop / opencode_cli / vscode_copilot / claude_code / hermes_agent, or a list to watch
 # several backends at once (most-recent active session wins).
-backend = ["codex_desktop", "opencode_cli", "vscode_copilot"]
+backend = ["codex_desktop", "opencode_cli", "vscode_copilot", "hermes_agent"]
 [codex]
 home = "/Users/martin/.codex"
 

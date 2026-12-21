@@ -41,7 +41,10 @@ the left show the remaining short and weekly percentages.
 
 On the eight static themes, 32x32 panels show the short window above the week.
 The 64x16 panel shows the two windows side by side.
-Each percentage is the quota left. The timer shows time until reset.
+Each Codex or Hermes percentage is the quota left. The timer shows time until reset.
+Hermes Agent: add hermes_agent to [assistant].backend to follow its profiles
+and use its own Codex quotas when Hermes was used most recently.
+Use --limits-backend hermes_agent to always show Hermes quotas.
 
 Wide display (64x16)
   pixelwide radar       pixelwide bot
