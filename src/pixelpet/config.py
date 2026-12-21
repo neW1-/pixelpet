@@ -11,7 +11,7 @@ from typing import Any
 
 
 ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot", "claude_code", "hermes_agent")
-LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code", "hermes_agent")
+LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "claude_code", "hermes_agent")
 DISPLAY_MODES = ("pet", "rate_limits", "stocks")
 MAX_STOCKS = 20
 HERMES_THEMES = ("hermes", "hermes-orchestrator", "hermes-engineer", "hermes-researcher", "hermes-analyst", "hermes-reviewer", "hermes-writer", "hermes-bills")
@@ -428,6 +428,8 @@ def _assistant_backend(value: object) -> str:
         "codex-desktop": "codex_desktop",
         "opencode": "opencode_cli",
         "opencode-cli": "opencode_cli",
+        "opencode-go": "opencode_cli",
+        "opencode_go": "opencode_cli",
         "vscode": "vscode_copilot",
         "vscode-copilot": "vscode_copilot",
         "vscode_copilot": "vscode_copilot",

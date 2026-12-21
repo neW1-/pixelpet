@@ -45,6 +45,8 @@ Each Codex or Hermes percentage is the quota left. The timer shows time until re
 Hermes Agent: add hermes_agent to [assistant].backend to follow its profiles
 and use its own Codex quotas when Hermes was used most recently.
 Use --limits-backend hermes_agent to always show Hermes quotas.
+OpenCode Go: use --limits-backend opencode_cli (or [limits].backend = "opencode_cli")
+to show its rolling and weekly used percentages instead of Codex.
 
 Wide display (64x16)
   pixelwide radar       pixelwide bot

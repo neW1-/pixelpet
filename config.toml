@@ -58,6 +58,12 @@ max_frames = 72
 # One of codex_desktop / opencode_cli / vscode_copilot / claude_code / hermes_agent, or a list to watch
 # several backends at once (most-recent active session wins).
 backend = ["codex_desktop", "opencode_cli", "vscode_copilot", "hermes_agent"]
+
+# Rate limits for rate_limits mode: codex_desktop / opencode_cli (OpenCode Go) /
+# claude_code / hermes_agent. Uncomment to show OpenCode Go meters.
+# [limits]
+# backend = "opencode_cli"
+
 [codex]
 home = "/Users/martin/.codex"
 

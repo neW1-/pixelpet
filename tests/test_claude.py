@@ -230,9 +230,11 @@ class ClaudeConfigTest(unittest.TestCase):
             )
             config = _config_from_args(args)
             self.assertEqual((config.limits_backend, config.claude_home), ("codex_desktop", Path("/tmp/other")))
-            path.write_text('[limits]\nbackend = "opencode"\n')
+            path.write_text('[limits]\nbackend = "vscode"\n')
             with self.assertRaises(ConfigError):
                 load_config(path)
+            path.write_text('[limits]\nbackend = "opencode-go"\n')
+            self.assertEqual(load_config(path).limits_backend, "opencode_cli")
             path.write_text("")
             self.assertEqual(load_config(path).limits_backend, "codex_desktop")
 
