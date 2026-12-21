@@ -266,7 +266,7 @@ class PixelPetDaemon:
             if self.limit_reader is None:
                 self.limit_reader = limit_reader_for_config(self.config)
             reader = self.limit_reader
-            if snapshot.backend == "hermes" and self.config.limits_backend != "hermes_agent" and self.config.theme not in HERMES_THEMES:
+            if snapshot.backend == "hermes" and self.config.limits_backend not in ("hermes_agent", "opencode_cli") and self.config.theme not in HERMES_THEMES:
                 if self.hermes_limit_reader is None:
                     self.hermes_limit_reader = HermesRateLimitReader(self.config.hermes_home)
                 reader = self.hermes_limit_reader
@@ -366,12 +366,12 @@ def build_state_reader(backend: str, config: RuntimeConfig) -> StatusReader:
 
 
 def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
+    if config.limits_backend == "opencode_cli":
+        return OpencodeGoRateLimitReader()
     if config.theme in HERMES_THEMES or config.limits_backend == "hermes_agent":
         return HermesRateLimitReader(config.hermes_home)
     if config.limits_backend == "claude_code":
         return ClaudeRateLimitReader(config.claude_home)
-    if config.limits_backend == "opencode_cli":
-        return OpencodeGoRateLimitReader()
     return CodexRateLimitReader(config.codex_home)
 
 
@@ -408,10 +408,15 @@ class RecentLimitReader:
         ])
         self.regular = limit_reader_for_config(config)
         self.hermes = HermesRateLimitReader(config.hermes_home)
+        # An explicitly chosen limits provider wins over the Hermes-quota
+        # convenience swap; only the legacy providers keep it.
+        self.hermes_quota_override = config.limits_backend not in ("hermes_agent", "opencode_cli")
 
     def current_status(self) -> StatusSnapshot:
         snapshot = self.state.current_status()
-        return (self.hermes if snapshot.source == "hermes_agent" else self.regular).current_status()
+        if snapshot.source == "hermes_agent" and self.hermes_quota_override:
+            return self.hermes.current_status()
+        return self.regular.current_status()
 
 
 def multi_status_sort_key(snapshot: StatusSnapshot) -> tuple[int, int, int]:
