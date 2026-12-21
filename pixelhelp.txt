@@ -1,27 +1,18 @@
 PixelPet  |  Zsh shortcuts
 
-  pixel1 [theme]   Start or switch to LED 1 (LED_BLE_1F164BC0)
-  pixel2 [theme]   Start or switch to LED 2 (LED_BLE_F16C3591)
-  pixelwide theme  Select a theme on the 64x16 LED (LED_BLE_C8671CDF)
-  pixel N theme    Select LED 1, 2 or wide (e.g. pixel wide radar)
-  pixel1 next      Advance to the next theme on LED 1
-  pixel2 next      Advance to the next theme on LED 2
-  pixelwide next   Advance to the next wide animation
-  pixelauto        Start or resume the square display's day/night schedule
-  pixelstop        Stop all display sessions
-  pixelstop wide   Stop only the wide display session
-  pixelstop square Stop only the square display session
-  pixelstatus      Show the active displays, themes, brightness and modes
-  pixelstatus wide Show the wide display session
-  pixelstatus square  Show the LED 1 / LED 2 session
+  pixel1 / pixel2 / pixelwide   Control each panel independently
+  Each accepts a theme, next, start, stop, status, brightness 0-100,
+  mode pet|rate_limits|stocks, or stocks SYMBOL [SYMBOL ...].
+  pixelauto        Resume the shared automatic schedule
+  pixelstop [1|2|wide|square|all]  Stop selected sessions (default all)
+  pixelstatus [1|2|wide|square|all]  Show session status
   pixelhelp        Show this guide
 
 Try "pixel1 jumbo", "pixel2 ember" or "pixelwide jelly".
-For pixel1 and pixel2, omit the theme to reuse the saved
-manual theme. Manual selection stays active until you run pixelauto.
+A bare device command starts its saved settings. Manual sessions can run
+simultaneously. The wide panel cycles its supported animations.
 
-The standard display selector uses one theme cycle for all three LEDs.
-After now_playing, it returns to classic.
+Square theme cycle
   classic > dusk > minimal > bars > jumbo > ember > battery > orbit > hal > radar > bot > peaks
   > lighthouse > jelly > rocket > cat > terminal > reactor > signal > now_playing
 

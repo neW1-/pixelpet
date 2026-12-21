@@ -118,49 +118,34 @@ the Zsh shortcuts, add the following line to `~/.zshrc` and open a new shell.
 source "$HOME/Documents/ChatGPT/Pixelpet/scripts/pixelpet.zsh"
 ```
 
-Use `pixel1 radar`, `pixel2 next` or `pixelwide signal` to choose a display
-and enter manual mode. The common command `pixel 2 terminal` is equivalent to
-`pixel2 terminal`. These commands update the selected checkout's
-`config.toml` and start its daemon if needed. For `pixel1` and `pixel2`,
-omitting the theme reuses the saved manual theme.
+Use `pixel1 radar`, `pixel2 next` or `pixelwide signal` to choose a display.
+The common command `pixel 2 terminal` is equivalent to `pixel2 terminal`.
+A bare device command starts its saved settings.
 
-#### Independent square and wide sessions
+#### Independent display sessions
 
-By default the shortcuts use one checkout and one daemon. To run a square
-panel and a wide panel at the same time with independent themes, brightness,
-and content modes, use two checkouts with separate configurations. Set their
-paths in `~/.zshrc` before sourcing `scripts/pixelpet.zsh`.
+Each panel has its own launchd job and settings under
+`.pixelpet/devices/<device>/`. Changes start the selected panel if needed.
+All three manual sessions can run together. `pixelauto` resumes the shared
+automatic schedule and stops the independent sessions.
 
-```zsh
-PIXELPET_SQUARE_ROOT="$HOME/Documents/ChatGPT/Pixelpet"
-PIXELPET_WIDE_ROOT="$HOME/Documents/ChatGPT/Pixelpet-wide"
-source "$PIXELPET_SQUARE_ROOT/scripts/pixelpet.zsh"
-```
-
-Each checkout needs a working editable install in `.venv`. The interpreter
-can also be set with `PIXELPET_SQUARE_PYTHON` or `PIXELPET_WIDE_PYTHON`.
-The square session uses launch job `com.pixelpet.chatgpt` and the separate
-wide session uses `com.pixelpet.wide`. LED 1 and LED 2 share the square
-session, so selecting one transfers that session to the chosen panel.
-
-Each session can select its own content mode. For example, `pixel2 pet`
-shows assistant activity on LED 2 while `pixelwide stocks` shows stock
-quotes on the wide panel. Use `pixelwide rate_limits` to return to the
-saved quota theme, or `pixelwide signal` to choose a specific theme.
+Use `pixel2 pet` for assistant activity and `pixelwide stocks` for quotes.
+Use `pixelwide rate_limits` to return to its saved quota theme. Commands also
+accept `theme NAME`, `mode pet|rate_limits|stocks`, and `brightness 0-100`.
 
 | Command | Behavior |
 | --- | --- |
-| `pixelstatus` | Report the active display, theme, brightness and mode for both sessions |
-| `pixelstatus square` | Report the square session (also accepts `1` or `2`) |
-| `pixelstatus wide` | Report the wide session |
-| `pixelhelp` | Show all display shortcuts and themes |
-| `pixelstop` | Stop both sessions |
-| `pixelstop wide` | Stop only the wide session |
-| `pixelstop square` | Stop only the square session |
+| `pixelstatus` | Report all sessions |
+| `pixelstatus 2` | Report LED 2 |
+| `pixelstop wide` | Stop the wide session |
+| `pixelstop square` | Stop both square sessions |
+| `pixelstop` | Stop all sessions |
+| `pixelhelp` | Show shortcuts and themes |
 
-Status reflects the last successful display update. Each session reports
-independently when stopped or waiting for its first update. Reload Zsh
-configuration changes with `source ~/.zshrc`.
+To use separate checkouts for square and wide panels, set
+`PIXELPET_SQUARE_ROOT` and `PIXELPET_WIDE_ROOT` before sourcing the script.
+Their Python paths can be set with `PIXELPET_SQUARE_PYTHON` and
+`PIXELPET_WIDE_PYTHON`. Each needs a working PixelPet environment.
 
 #### Wide display themes (64×16)
 
