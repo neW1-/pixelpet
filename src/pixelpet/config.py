@@ -14,9 +14,10 @@ ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_
 LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "claude_code", "hermes_agent")
 DISPLAY_MODES = ("pet", "rate_limits", "stocks")
 MAX_STOCKS = 20
+HERMES_THEMES = ("hermes", "hermes-orchestrator", "hermes-engineer", "hermes-researcher", "hermes-analyst", "hermes-reviewer", "hermes-writer", "hermes-bills")
 LIVE_THEMES = ("hal", "radar", "bot", "peaks", "lighthouse", "jelly", "rocket", "cat", "terminal", "reactor", "signal")
 QUOTA_THEMES = ("classic", "dusk", "minimal", "bars", "jumbo", "ember", "battery", "orbit", *LIVE_THEMES)
-THEMES = (*QUOTA_THEMES, "now_playing")
+THEMES = (*QUOTA_THEMES, *HERMES_THEMES, "now_playing")
 
 
 class ConfigError(ValueError):

@@ -8,7 +8,8 @@ from .detail_themes import PANELS, render_panel
 from .live_themes import ART, render_live
 from .led_driver import SQUARE_SIZE, WIDE_SIZE
 from .status import Status
-from .config import THEMES, default_assets_dir
+from .config import HERMES_THEMES, THEMES, default_assets_dir
+from .hermes_display import render_hermes_pet
 from .marquee import (
     FONT_3X5, RenderedGif, draw_limit_column, draw_panel_message,
     draw_text_unclipped, measure_text, panel_frame_count,
@@ -27,6 +28,10 @@ def render_rate_limits(
     message = limits.summary()
     if theme not in THEMES:
         raise ValueError(f"Unknown rate limit theme: {theme}")
+    if theme in HERMES_THEMES:
+        role = theme.removeprefix("hermes-")
+        source = default_assets_dir() / f"hermes-{role}" / "gifs" / "idle.gif"
+        return render_hermes_pet(source, role, StatusSnapshot(Status.IDLE, "Idle"), limits, cache_dir, size)
     if theme in PANELS:
         return render_panel(theme, StatusSnapshot(Status.IDLE, "Idle"), limits, cache_dir)
     if theme in ART:
