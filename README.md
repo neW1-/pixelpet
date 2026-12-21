@@ -221,7 +221,7 @@ Claude Code's `/usage`. Codex themes show quota left.
 
 ```toml
 [limits]
-backend = "claude_code" # codex_desktop | claude_code
+backend = "claude_code" # codex_desktop | opencode_cli | claude_code | hermes_agent
 
 [claude]
 home = "~/.claude"
@@ -231,6 +231,24 @@ Use `--limits-backend claude_code` for a temporary override. PixelPet reads the
 usage that Claude Code caches in `~/.claude.json` and makes no network requests.
 The percentages are only as recent as Claude Code's last refresh. After a window
 resets, its percentage shows dashes until Claude Code fetches new usage.
+
+## OpenCode Go rate limits
+
+Every theme can also follow OpenCode Go, the hosted inference plan. Static
+themes show the rolling (`5H`) and weekly (`7D`) windows with quota used,
+matching the OpenCode console. Animated themes follow OpenCode's status and
+activity plus the Go meters. The monthly window has no display slot.
+
+```toml
+[limits]
+backend = "opencode_cli"
+```
+
+Use `--limits-backend opencode_cli` for a temporary override. PixelPet queries
+`https://opencode.ai/zen/go/v1/usage` with `OPENCODE_GO_API_KEY`, or falls back
+to the local `opencode` server when the key is not set, at most once per minute.
+When neither source answers, percentages and timers show dashes; PixelPet never
+substitutes Codex numbers.
 
 ## Hermes Agent
 

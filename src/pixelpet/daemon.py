@@ -21,6 +21,7 @@ from .live_themes import render_live
 from .led_driver import SQUARE_SIZE, WIDE_SIZE, DryRunDisplay, PixelDisplay
 from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_status_gif
 from .now_playing import NowPlayingReader, render_music
+from .opencode_rate_limits import OpencodeGoRateLimitReader
 from .opencode_state import OpencodeStateReader
 from .pet_pack import PetPack, load_pet
 from .playback import FrameSequence, gif_frame_sequence
@@ -369,6 +370,8 @@ def limit_reader_for_config(config: RuntimeConfig) -> StatusReader:
         return HermesRateLimitReader(config.hermes_home)
     if config.limits_backend == "claude_code":
         return ClaudeRateLimitReader(config.claude_home)
+    if config.limits_backend == "opencode_cli":
+        return OpencodeGoRateLimitReader()
     return CodexRateLimitReader(config.codex_home)
 
 
