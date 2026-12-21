@@ -177,15 +177,18 @@ class NowPlayingReader:
         ):
             self._youtube = is_youtube_media(app, title)
             self._youtube_checked_at = time.monotonic()
-        icon_id = "youtube" if self._youtube else app
-        if icon_id not in self._app_icons:
-            self._app_icons[icon_id] = youtube_icon() if self._youtube else read_app_icon(app)
+        app_icon = None
+        if self._artwork is None:
+            icon_id = "youtube" if self._youtube else app
+            if icon_id not in self._app_icons:
+                self._app_icons[icon_id] = youtube_icon() if self._youtube else read_app_icon(app)
+            app_icon = self._app_icons[icon_id]
         return StatusSnapshot(
             Status.WORKING if playing else Status.IDLE,
             "playing" if playing else "paused",
             title=track.get("title") or "NOW PLAYING",
             activity=track.get("artist") or ("YouTube" if self._youtube else player),
-            backend="now_playing", artwork=self._artwork, app_icon=self._app_icons[icon_id],
+            backend="now_playing", artwork=self._artwork, app_icon=app_icon,
             playback_progress=playback_progress(
                 track.get("elapsedTimeNow", track.get("elapsedTime")), track.get("duration")
             ),
@@ -211,23 +214,24 @@ def render_music(snapshot: StatusSnapshot, cache_dir: Path, size: tuple[int, int
     if snapshot.artwork:
         with Image.open(io.BytesIO(snapshot.artwork)) as source:
             cover = source.resize((cover_size, cover_size), Image.Resampling.LANCZOS)
+    app_icon = None if cover is not None else snapshot.app_icon
     icon = None
-    if snapshot.app_icon:
-        icon_size = (10 if wide else 12) if cover else (14 if wide else 18)
+    if app_icon:
+        icon_size = 14 if wide else 18
         try:
-            with Image.open(io.BytesIO(snapshot.app_icon)) as source:
+            with Image.open(io.BytesIO(app_icon)) as source:
                 icon = source.convert("RGBA").resize((icon_size, icon_size), Image.Resampling.LANCZOS)
         except (OSError, ValueError):
             pass
     if wide:
-        lane_x = (29 if icon else 18) if cover else (17 if icon else 12)
+        lane_x = 18 if cover else (17 if icon else 12)
     else:
         lane_x = 0
     lane_width = width - lane_x
     progress = snapshot.playback_progress
     bar_width = lane_width
     filled = round(progress * bar_width) if progress is not None else None
-    track_key = hashlib.sha256(repr(("music-v4", size, playing, title, artist, snapshot.artwork, snapshot.app_icon)).encode()).hexdigest()
+    track_key = hashlib.sha256(repr(("music-v5", size, playing, title, artist, snapshot.artwork, app_icon)).encode()).hexdigest()
     key = f"music-{track_key}-{filled}"
     path = cache_dir / "music" / f"{key}.gif"
     lines = (title, artist)
@@ -250,9 +254,8 @@ def render_music(snapshot: StatusSnapshot, cache_dir: Path, size: tuple[int, int
                 positions = (19, 25) if cover or icon else (13, 21)
             x, y = origin
             if cover:
-                frame.paste(cover, (0, 0) if wide or icon else (7, 0))
-                if not icon:
-                    draw.point((17, 15) if wide else (29, 1), fill=pink if playing else (100, 100, 100))
+                frame.paste(cover, (0, 0) if wide else (7, 0))
+                draw.point((17, 15) if wide else (29, 1), fill=pink if playing else (100, 100, 100))
             elif not icon and playing:
                 for bar in range(3):
                     length = 2 + (index + bar * 3) % 7
@@ -261,10 +264,7 @@ def render_music(snapshot: StatusSnapshot, cache_dir: Path, size: tuple[int, int
                 draw.rectangle((x, y + 1, x + 1, y + 7), fill=pink)
                 draw.rectangle((x + 4, y + 1, x + 5, y + 7), fill=pink)
             if icon:
-                if cover:
-                    icon_position = (17, 2) if wide else (20, 3)
-                else:
-                    icon_position = (0, 1) if wide else (7, 0)
+                icon_position = (0, 1) if wide else (7, 0)
                 frame.paste(icon, icon_position, icon)
                 if wide:
                     draw.point((lane_x - 1, 15), fill=pink if playing else (100, 100, 100))

@@ -411,7 +411,7 @@ See [AGENTS.md](AGENTS.md) for implementation guidance, [ideas.md](ideas.md) for
 
 ### Now Playing
 
-Choose `pixel1 now_playing`, `pixel2 now_playing` or `scripts/select_display.sh wide now_playing` to show the active macOS system Now Playing session (Music, Spotify, browsers and other media apps). Install the system metadata reader with `brew install media-control`. The active application's icon identifies the source. When a matching YouTube tab is detected in Safari or a supported Chromium browser, the YouTube icon is shown instead; macOS may request browser automation permission. Artwork supplied by the active player appears beside the title and artist on Wide and above them on square panels. Text scrolls when needed, with a playback indicator and a progress bar showing how much of the track has played. The active player must publish media information to macOS Now Playing.
+Choose `pixel1 now_playing`, `pixel2 now_playing` or `scripts/select_display.sh wide now_playing` to show the active macOS system Now Playing session (Music, Spotify, browsers and other media apps). Install the system metadata reader with `brew install media-control`. Artwork supplied by the active player appears beside the title and artist on Wide and above them on square panels. If artwork is unavailable, the display uses the active application's icon or the YouTube icon for a matching tab in Safari or a supported Chromium browser. macOS may request browser automation permission. Text scrolls when needed, with a playback indicator and a progress bar showing how much of the track has played. The active player must publish media information to macOS Now Playing.
 
 ### Hermes role pets
 
