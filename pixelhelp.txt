@@ -2,17 +2,26 @@ PixelPet  |  Zsh shortcuts
 
   pixel1 [theme]   Start or switch to LED 1 (LED_BLE_1F164BC0)
   pixel2 [theme]   Start or switch to LED 2 (LED_BLE_F16C3591)
+  pixelwide theme  Select a theme on the 64x16 LED (LED_BLE_C8671CDF)
+  pixel N theme    Select LED 1, 2 or wide (e.g. pixel wide radar)
   pixel1 next      Advance to the next theme on LED 1
   pixel2 next      Advance to the next theme on LED 2
-  pixelauto        Start or resume the local day/night schedule
-  pixelstop        Stop background updates
-  pixelstatus      Show the active LED, theme, brightness and auto/manual mode
+  pixelwide next   Advance to the next wide animation
+  pixelauto        Start or resume the square display's day/night schedule
+  pixelstop        Stop all display sessions
+  pixelstop wide   Stop only the wide display session
+  pixelstop square Stop only the square display session
+  pixelstatus      Show the active displays, themes, brightness and modes
+  pixelstatus wide Show the wide display session
+  pixelstatus square  Show the LED 1 / LED 2 session
   pixelhelp        Show this guide
 
-Try "pixel1 jumbo" or "pixel2 ember". Omit the theme to reuse the saved
+Try "pixel1 jumbo", "pixel2 ember" or "pixelwide jelly".
+For pixel1 and pixel2, omit the theme to reuse the saved
 manual theme. Manual selection stays active until you run pixelauto.
 
-Both LEDs share one theme cycle. After now_playing, it returns to classic.
+The standard display selector uses one theme cycle for all three LEDs.
+After now_playing, it returns to classic.
   classic > dusk > minimal > bars > jumbo > ember > battery > orbit > hal > radar > bot > peaks
   > lighthouse > jelly > rocket > cat > terminal > reactor > signal > now_playing
 
@@ -28,19 +37,51 @@ Themes
   lighthouse  Sweeping beacon          jelly     Floating jellyfish
   rocket      Rocket in flight         cat       Blinking tabby
 
-Radar through cat show activity above the animation and percentages
+On 32x32 panels, radar through cat show activity above the animation and percentages
 below (short then weekly). Idle mode labels both windows.
 
   terminal    Blinking prompt and typing
   reactor     Pulsing core and rotating rings
   signal      Animated waveform
-These three scroll Codex status, activity and thread title. H and W on
+On 32x32 panels, these three scroll Codex status, activity and thread title. H and W on
 the left show the remaining short and weekly percentages.
 
   now_playing  System Now Playing media and artist with playback indicator
 
-On the eight static themes, the top half shows the short window and the bottom half shows the week.
+On the eight static themes, 32x32 panels show the short window above the week.
+The 64x16 panel shows the two windows side by side.
 Each percentage is the quota left. The timer shows time until reset.
+
+Wide display (64x16)
+  pixelwide radar       pixelwide bot
+  pixelwide peaks       pixelwide lighthouse
+  pixelwide jelly       pixelwide rocket
+  pixelwide cat         pixelwide terminal
+  pixelwide reactor     pixelwide signal
+
+These ten animations place artwork on the left and status/quota text on
+the right. The wide shortcut cycles through these ten animations
+with pixelwide next, returning to radar after signal. Run pixelwide without
+arguments to list them.
+
+The wide shortcut also supports static themes, HAL and stocks:
+  pixelwide bars
+  pixelwide hal
+  pixelwide stocks
+  pixelwide stocks AAPL          Show one selected stock
+  pixelwide stocks NVDA ASML.AS  Rotate through selected stocks
+  pixel2 stocks MSFT             Select a stock on LED 2
+Wide stock prices show PRE, REG, POST or OVN for the source session. The age beside it counts from the quote timestamp
+in whole minutes (M), hours (H) or days (D). Age is green under 15 minutes, amber from 15 to 59 minutes, and red from one hour onward. A missing or future timestamp shows a grey --.
+Use stocks with no symbols to reuse the saved list.
+Name a theme again to return to rate limits.
+
+With separate checkouts configured in ~/.zshrc, the two sessions can each
+select pet, rate_limits or stocks mode:
+  pixel2 pet            Assistant activity on LED 2
+  pixelwide stocks      Stock quotes on the wide display
+  pixelwide rate_limits Return to the saved quota theme
+Pixel1 and pixel2 share a session. See README.md for setup.
 
 Default schedule (local time)
   07:00   LED 1   bars      35% brightness

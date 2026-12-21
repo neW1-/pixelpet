@@ -8,7 +8,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from PIL import Image
 
@@ -39,6 +39,48 @@ class StocksTest(unittest.TestCase):
         self.assertEqual(parse_quotes(data), {"A.AS": StockQuote("A.AS", 101.0, 100.0, (99.0, 101.0))})
         self.assertEqual(parse_quotes({"spark": {"result": None}}), {})
         self.assertEqual(StockQuote("A.AS", 101.0, 100.0).summary(), "A.AS 101.00 +1.00%")
+
+    def test_wide_quotes_use_timestamped_session_prices(self) -> None:
+        entry = chart("NVDA", 100, [99, 101, None, 102])
+        response = entry["response"][0]
+        meta = response["meta"]
+        meta.update(regularMarketTime=100, currentTradingPeriod={
+            "post": {"start": 101, "end": 200}, "overnight": {"start": 200, "end": 300},
+            "pre": {"start": 300, "end": 400},
+        })
+        data = {"spark": {"result": [entry]}}
+        for timestamp, session in ((105, "POST"), (205, "OVN"), (305, "PRE")):
+            response["timestamp"] = [90, 95, 99, timestamp]
+            quote = parse_quotes(data, True)["NVDA"]
+            self.assertEqual((quote.price, quote.session, quote.previous_close), (102, session, 100))
+        meta.update(preMarketTime=306, preMarketPrice=103)
+        self.assertEqual(parse_quotes(data, True)["NVDA"].price, 103)
+        meta["regularMarketTime"] = 400
+        self.assertEqual(parse_quotes(data, True)["NVDA"].session, "REG")
+        self.assertEqual(parse_quotes(data)["NVDA"].price, 100)
+
+    def test_age_comes_from_price_timestamp_even_after_refresh(self) -> None:
+        clock = [0]
+        quote = replace(UP, timestamp=1000)
+        reader = StockReader(("NVDA",), fetch=lambda _: {"NVDA": quote}, now=lambda: clock[0])
+        reader.extended_hours = True
+        for elapsed, expected in ((0, "0M"), (3599, "59M"), (3600, "1H"), (86400, "1D"), (172800, "2D")):
+            clock[0] = elapsed
+            with patch("pixelpet.stocks.time.time", return_value=1000 + elapsed):
+                self.assertEqual(reader.current_status().stock.age_label, expected)
+                if reader._thread:
+                    reader._thread.join(2)
+        with patch("pixelpet.stocks.time.time", return_value=999):
+            self.assertEqual(reader.quotes()[0].age_label, "--")
+
+    def test_wide_age_colors_on_static_and_scrolling_views(self) -> None:
+        for label, color in (("14M", (74, 220, 106)), ("15M", (255, 184, 82)),
+                             ("59M", (255, 184, 82)), ("1H", (240, 50, 40)),
+                             ("2D", (240, 50, 40)), ("--", (90, 100, 112))):
+            quote = replace(UP, age_label=label, stale=True)
+            with Image.open(render_stock(quote, self.root, (64, 16)).path) as page:
+                self.assertIn(color, {c for _, c in page.crop((16, 6, 28, 11)).getcolors()})
+            self.assertIn(color, {c for _, c in draw_ticker_item(quote, 16).getcolors()})
 
     def test_reader_rotates_and_survives_outages(self) -> None:
         clock = [0.0]

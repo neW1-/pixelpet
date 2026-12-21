@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="${PIXELPET_ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+LABEL="${PIXELPET_JOB_LABEL:-com.pixelpet.chatgpt}"
 RUN_DIR="${PIXELPET_RUN_DIR:-"$ROOT_DIR/.pixelpet"}"
 PID_FILE="${PIXELPET_PID_FILE:-"$RUN_DIR/pixelpet.pid"}"
 
-if launchctl list com.pixelpet.chatgpt >/dev/null 2>&1; then
-  launchctl remove com.pixelpet.chatgpt
+if launchctl list "$LABEL" >/dev/null 2>&1; then
+  launchctl remove "$LABEL"
   # Removal is asynchronous, and starting again too early would fail.
   for _ in {1..40}; do
-    launchctl list com.pixelpet.chatgpt >/dev/null 2>&1 || break
+    launchctl list "$LABEL" >/dev/null 2>&1 || break
     sleep 0.25
   done
   echo "PixelPet background job stopped."
