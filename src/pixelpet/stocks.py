@@ -226,6 +226,14 @@ def number(value: object) -> float | None:
     return float(value) if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
 
 
+def direction_color(quote: StockQuote) -> tuple[int, int, int]:
+    """Green when up, red when down, neutral when unchanged or unknown."""
+    change = quote.change_percent
+    if not change:
+        return PRICE
+    return UP if change > 0 else DOWN
+
+
 def format_quote_age(timestamp: float, now: float) -> str:
     if timestamp <= 0 or timestamp > now:
         return "--"
@@ -263,7 +271,7 @@ def draw_stock(quote: StockQuote, size: tuple[int, int]) -> Image.Image:
         age_x = measure_text(label) - measure_text(quote.age_label)
         draw_text_unclipped(draw, quote.age_label, age_x, 6, quote.age_color)
     price = "--" if quote.price is None else format_price(quote.price)
-    draw_text_unclipped(draw, price, 0, 11 if wide else 7, text_color)
+    draw_text_unclipped(draw, price, 0, 11 if wide else 7, direction_color(quote) if not quote.stale else GREY)
     if change is not None:
         percent = f"{abs(change):.2f}%" if abs(change) < 100 else f"{abs(change):.0f}%"
         y = 1 if wide else 14
@@ -295,7 +303,7 @@ def draw_ticker_item(quote: StockQuote, height: int) -> Image.Image:
 
     font = ImageFont.load_default(SLIDE_FONT_SIZE)
     change = quote.change_percent
-    parts = [(quote.ticker, WHITE), ("--" if quote.price is None else format_price(quote.price), PRICE)]
+    parts = [(quote.ticker, WHITE), ("--" if quote.price is None else format_price(quote.price), direction_color(quote))]
     if change is not None:
         parts.append((f"{change:+.2f}%", DOWN if change < 0 else UP))
     if quote.stale:

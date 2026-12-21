@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import contextlib
 import io
 import tempfile
@@ -17,8 +18,8 @@ from pixelpet.daemon import PixelPetDaemon
 from pixelpet.pet_pack import load_pet
 from pixelpet.stocks import StockQuote, StockReader, StockSlider, draw_ticker_item, parse_quotes, render_stock
 
-UP = StockQuote("NVDA", 141.22, 137.77, (136.0, 138.0, 141.0))
-DOWN = StockQuote("MU", 806.37, 859.81, (820.0, 790.0, 806.0))
+UP_QUOTE = UP = StockQuote("NVDA", 141.22, 137.77, (136.0, 138.0, 141.0))
+DOWN_QUOTE = DOWN = StockQuote("MU", 806.37, 859.81, (820.0, 790.0, 806.0))
 
 
 def chart(symbol: str, price: object, closes: list, previous: float = 100.0) -> dict:
@@ -176,6 +177,19 @@ class StocksTest(unittest.TestCase):
         self.assertIsNotNone(missing.getbbox())
         single = StockSlider().next_frame((StockQuote("X"),), (64, 16), 2)
         self.assertIsNotNone(single.crop((40, 0, 64, 16)).getbbox())
+
+    def test_price_follows_the_direction(self) -> None:
+        from pixelpet.stocks import DOWN, PRICE, UP, draw_ticker_item, direction_color
+        flat = StockQuote("X", 10.0, 10.0)
+        self.assertEqual([direction_color(q) for q in (UP_QUOTE, DOWN_QUOTE, flat, StockQuote("X"))], [UP, DOWN, PRICE, PRICE])
+        for quote, color, other in ((UP_QUOTE, UP, DOWN), (DOWN_QUOTE, DOWN, UP)):
+            item = draw_ticker_item(replace(quote, previous_close=quote.previous_close), 16)
+            font = __import__("PIL.ImageFont", fromlist=["x"]).load_default(12)
+            start = math.ceil(font.getlength(quote.ticker)) + 5
+            width = math.ceil(font.getlength(f"{quote.price:.2f}"))
+            colors = {c for _, c in item.crop((start, 0, start + width, 16)).getcolors()}
+            self.assertIn(color, colors)
+            self.assertNotIn(other, colors)
 
     def test_daemon_slides_every_tick(self) -> None:
         config = RuntimeConfig(
