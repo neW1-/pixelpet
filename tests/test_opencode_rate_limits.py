@@ -11,12 +11,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from pixelpet.assistant_state import RateLimits
+from pixelpet.assistant_state import RateLimits, StatusSnapshot
 from pixelpet.cli import _config_from_args, build_parser
 from pixelpet.claude_rate_limits import ClaudeRateLimitReader
 from pixelpet.codex_rate_limits import CodexRateLimitReader, LimitWindow
 from pixelpet.config import ConfigError, MarqueeConfig, RuntimeConfig, load_config
-from pixelpet.daemon import PixelPetDaemon, limit_reader_for_config
+from pixelpet.daemon import PixelPetDaemon, RecentLimitReader, limit_reader_for_config
 from pixelpet.hermes_rate_limits import HermesRateLimitReader
 from pixelpet.led_driver import SQUARE_SIZE
 from pixelpet.opencode_rate_limits import GO_USAGE_URL, OpencodeGoRateLimitReader, parse_usage, parse_window
@@ -288,6 +288,31 @@ class LimitReaderSelectionTest(unittest.TestCase):
         self.assertIsInstance(reader, CodexRateLimitReader)
         assert isinstance(reader, CodexRateLimitReader)
         self.assertEqual(reader.codex_home, Path("/tmp/pixelpet-codex-home"))
+
+    def test_hermes_theme_with_opencode_backend_still_uses_the_go_reader(self) -> None:
+        config = RuntimeConfig(theme="hermes-researcher", limits_backend="opencode_cli")
+        self.assertIsInstance(limit_reader_for_config(config), OpencodeGoRateLimitReader)
+
+    def test_hermes_theme_with_default_backend_keeps_hermes_quotas(self) -> None:
+        config = RuntimeConfig(theme="hermes-researcher")
+        self.assertIsInstance(limit_reader_for_config(config), HermesRateLimitReader)
+
+    def test_recent_limit_reader_shows_go_meters_even_when_hermes_is_most_recent(self) -> None:
+        reader = RecentLimitReader(RuntimeConfig(limits_backend="opencode_cli"))
+        self.assertIsInstance(reader.regular, OpencodeGoRateLimitReader)
+        hermes_state = StatusSnapshot(Status.WORKING, "Hermes working", source="hermes_agent")
+        go_snapshot = StatusSnapshot(Status.IDLE, "5H 12% USED (RESET --)", backend="opencode-go")
+        with patch.object(reader.state, "current_status", return_value=hermes_state), \
+                patch.object(reader.regular, "current_status", return_value=go_snapshot):
+            self.assertIs(reader.current_status(), go_snapshot)
+
+    def test_recent_limit_reader_keeps_hermes_quotas_for_the_default_provider(self) -> None:
+        reader = RecentLimitReader(RuntimeConfig())
+        hermes_state = StatusSnapshot(Status.WORKING, "Hermes working", source="hermes_agent")
+        hermes_snapshot = StatusSnapshot(Status.IDLE, "HRS 10% LEFT (RESET --)")
+        with patch.object(reader.state, "current_status", return_value=hermes_state), \
+                patch.object(reader.hermes, "current_status", return_value=hermes_snapshot):
+            self.assertIs(reader.current_status(), hermes_snapshot)
 
 
 class ProviderSpellingTest(unittest.TestCase):
