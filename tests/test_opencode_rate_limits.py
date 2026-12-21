@@ -193,6 +193,10 @@ class OpencodeGoReaderTest(unittest.TestCase):
         request = urlopen.call_args[0][0]
         self.assertEqual(request.full_url, GO_USAGE_URL)
         self.assertEqual(request.headers["Authorization"], "Bearer test-key")
+        self.assertTrue(
+            request.headers.get("User-agent", "").startswith("PixelPet/"),
+            "the account request must send a real User-Agent; the Go endpoint answers 403 to urllib's default",
+        )
         self.assertEqual(snapshot.reason, "5H 12% USED (RESET --) / WEEK 3% USED (RESET --)")
 
     def test_missing_api_key_uses_the_local_source_only(self) -> None:

@@ -48,7 +48,12 @@ class OpencodeGoRateLimitReader:
 def fetch_account_usage(api_key: str) -> LimitSample | None:
     request = urllib.request.Request(
         GO_USAGE_URL,
-        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            # The Go endpoint answers 403 to urllib's default User-Agent.
+            "User-Agent": "PixelPet/1.0 (https://github.com/neW1-/pixelpet)",
+        },
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
