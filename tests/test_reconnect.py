@@ -85,6 +85,25 @@ class ReconnectTest(unittest.TestCase):
         _, _, connect = self.run_loop(clients, 2, lambda count: self.write("OTHER") if count == 1 else None)
         self.assertEqual([call.args[0] for call in connect.call_args_list], ["ONE", "OTHER"])
 
+    def test_closes_the_link_when_a_clean_disconnect_hangs(self) -> None:
+        async def stall() -> None:
+            await asyncio.Event().wait()
+
+        stalled = client(disconnect=stall)
+        link = stalled._session._client = Mock(is_connected=True, disconnect=AsyncMock())
+
+        async def close() -> None:
+            display = PixelDisplay("ONE")
+            await display.connect()
+            await display.disconnect()
+
+        with (
+            patch("pypixelcolor.AsyncClient", return_value=stalled),
+            patch("pixelpet.led_driver.DISCONNECT_TIMEOUT", 0.01),
+        ):
+            asyncio.run(close())
+        link.disconnect.assert_awaited_once()
+
     def test_stalled_transfer_times_out(self) -> None:
         async def stall(*args, **kwargs) -> None:
             await asyncio.Event().wait()
