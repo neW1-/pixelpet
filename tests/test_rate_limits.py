@@ -36,6 +36,24 @@ def rate_event(timestamp: int, short: float, weekly: float, *, limit_id: str = "
 
 
 class RateLimitsTest(unittest.TestCase):
+    def test_idle_panels_scroll_both_reset_countdowns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for theme in ("hal", "terminal", "reactor", "signal"):
+                with self.subTest(theme=theme):
+                    def render(short, weekly):
+                        return render_rate_limits(RateLimits("5H", 100, 0, short, weekly), Path(tmp), theme)
+
+                    result = render(125, 8825)
+                    self.assertEqual(result.message, "H 2H05M / W 6D03:05")
+                    self.assertNotEqual(result.key, render(124, 8825).key)
+                    self.assertNotEqual(result.key, render(125, 8824).key)
+                    self.assertEqual(render(0, None).message, "H NOW / W --")
+                    with Image.open(result.path) as gif:
+                        lane = (10, 0, 32, 10)
+                        start = gif.convert("RGB").crop(lane).tobytes()
+                        gif.seek(15)
+                        self.assertNotEqual(start, gif.convert("RGB").crop(lane).tobytes())
+
     def test_wide_static_layout_places_quota_windows_side_by_side(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

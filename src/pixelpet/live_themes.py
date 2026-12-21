@@ -162,6 +162,10 @@ def live_text(theme: str, snapshot: StatusSnapshot, limits: RateLimits) -> tuple
     if snapshot.status == Status.IDLE:
         top = quota(limits.short_label, limits.short_shown)
         bottom = quota("WK", limits.weekly_shown)
+    elif snapshot.backend == "hermes":
+        top = normalize_message(snapshot.activity or f"{snapshot.title or 'Hermes'} {snapshot.status.value}", snapshot.status, 56)
+        if snapshot.status != Status.WORKING:
+            color = ALERTS[snapshot.status][1]
     elif snapshot.status == Status.WORKING:
         activity = snapshot.activity or "THINKING"
         top = normalize_message(ACTIVITIES.get(activity, activity), snapshot.status, 8)
@@ -177,18 +181,22 @@ def render_live(theme: str, snapshot: StatusSnapshot, limits: RateLimits, cache:
     paint = ART[theme][0]
     top, bottom, color = live_text(theme, snapshot, limits)
     message = f"{top} / {bottom}"
-    key = hashlib.sha256(f"live-v2|{theme}|{message}|{color}".encode()).hexdigest()[:24]
+    key = hashlib.sha256(f"live-v3|{theme}|{message}|{color}".encode()).hexdigest()[:24]
     output = cache / f"{key}.gif"
     duration = 180 if snapshot.status == Status.IDLE else 100
+    width = measure_text(top)
+    scrolling = snapshot.backend == "hermes" and width > 32
+    count = max(16, math.ceil((width + 8) / 2 / 16) * 16) if scrolling else 16
     if not output.exists():
         cache.mkdir(parents=True, exist_ok=True)
         frames = []
-        for phase in range(16):
+        for phase in range(count):
             image = Image.new("RGB", (32, 32))
             draw = ImageDraw.Draw(image)
-            paint(draw, phase, color)
-            for text, y, shade in ((top, 0, color), (bottom, 27, "#bbcede")):
-                draw_text_unclipped(draw, text, (32 - measure_text(text)) // 2, y, shade)
+            paint(draw, phase % 16, color)
+            top_x = -2 * max(0, phase - 4) if scrolling else (32 - width) // 2
+            draw_text_unclipped(draw, top, top_x, 0, color)
+            draw_text_unclipped(draw, bottom, (32 - measure_text(bottom)) // 2, 27, "#bbcede")
             frames.append(image)
         frames[0].save(output, save_all=True, append_images=frames[1:], duration=duration, loop=0, disposal=2)
-    return RenderedGif(output, key, message, 16 * duration / 1000)
+    return RenderedGif(output, key, message, count * duration / 1000)

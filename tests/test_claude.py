@@ -13,7 +13,7 @@ from pixelpet.assistant_state import RateLimits, SessionUsage, StatusSnapshot
 from pixelpet.claude_rate_limits import ClaudeRateLimitReader
 from pixelpet.claude_state import ClaudeStateReader, TokenCounter, activity_for_tool
 from pixelpet.cli import _config_from_args, build_parser
-from pixelpet.config import LIVE_THEMES, THEMES, ConfigError, MarqueeConfig, RuntimeConfig, load_config
+from pixelpet.config import LIVE_THEMES, QUOTA_THEMES, ConfigError, MarqueeConfig, RuntimeConfig, load_config
 from pixelpet.daemon import PixelPetDaemon
 from pixelpet.live_themes import quota_pair
 from pixelpet.pet_pack import load_pet
@@ -192,7 +192,7 @@ class ClaudeThemesTest(ClaudeHomeTest):
     def test_every_theme_shows_claude_limits_on_both_panels(self) -> None:
         self.usage()
         self.session([assistant(tool("Read"))], status="busy")
-        for theme in THEMES:
+        for theme in QUOTA_THEMES:
             for size in ((32, 32), (64, 16)):
                 with self.subTest(theme=theme, size=size), patch(
                     "pixelpet.claude_rate_limits.time.time", return_value=NOW
