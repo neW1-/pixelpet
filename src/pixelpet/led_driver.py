@@ -24,9 +24,17 @@ def describe(exc: Exception) -> str:
 
 
 async def close_client(client: Any) -> None:
-    # A lost link can make a clean disconnect fail or hang.
+    # pypixelcolor stops notifications before it closes the link. After the computer
+    # sleeps, that step can hang, so close the link itself too. A link left open
+    # keeps the panel from advertising, and no reconnect can find it.
+    link = getattr(getattr(client, "_session", None), "_client", None)
     try:
         await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT)
+    except Exception:
+        pass
+    try:
+        if link is not None and link.is_connected:
+            await asyncio.wait_for(link.disconnect(), DISCONNECT_TIMEOUT)
     except Exception:
         pass
 
