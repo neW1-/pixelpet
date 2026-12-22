@@ -7,6 +7,8 @@ from typing import Any
 SQUARE_SIZE = (32, 32)
 WIDE_SIZE = (64, 16)
 DISCONNECT_TIMEOUT = 5
+CONNECT_TIMEOUT = 30
+COMMAND_TIMEOUT = 10
 IMAGE_TIMEOUT = 15
 GIF_TIMEOUT = 120
 
@@ -23,18 +25,38 @@ def describe(exc: Exception) -> str:
     return str(exc) or type(exc).__name__
 
 
+async def within(awaitable: Any, seconds: float) -> Any:
+    """Wait at most `seconds` for a Bluetooth call.
+
+    asyncio.wait_for also waits for the cancelled call to finish, and a CoreBluetooth
+    reply that never arrives would make it wait forever. Give up on the call instead.
+    """
+    task = asyncio.ensure_future(awaitable)
+    done, _ = await asyncio.wait({task}, timeout=seconds)
+    if not done:
+        task.cancel()
+        task.add_done_callback(_ignore_result)
+        raise TimeoutError
+    return task.result()
+
+
+def _ignore_result(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 async def close_client(client: Any) -> None:
     # pypixelcolor stops notifications before it closes the link. After the computer
     # sleeps, that step can hang, so close the link itself too. A link left open
     # keeps the panel from advertising, and no reconnect can find it.
     link = getattr(getattr(client, "_session", None), "_client", None)
     try:
-        await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT)
+        await within(client.disconnect(), DISCONNECT_TIMEOUT)
     except Exception:
         pass
     try:
         if link is not None and link.is_connected:
-            await asyncio.wait_for(link.disconnect(), DISCONNECT_TIMEOUT)
+            await within(link.disconnect(), DISCONNECT_TIMEOUT)
     except Exception:
         pass
 
@@ -65,7 +87,7 @@ class PixelDisplay:
 
         client = AsyncClient(self.address)
         try:
-            await client.connect()
+            await within(client.connect(), CONNECT_TIMEOUT)
         except Exception as exc:
             # A half-open link would keep the panel from advertising again.
             await close_client(client)
@@ -77,7 +99,7 @@ class PixelDisplay:
             if not self.allow_non_32 and (width, height) not in (SQUARE_SIZE, WIDE_SIZE):
                 raise DisplayError(f"Expected a 32x32 or 64x16 display, got {width}x{height}.")
             if self.brightness is not None:
-                await client.set_brightness(int(self.brightness))
+                await within(client.set_brightness(int(self.brightness)), COMMAND_TIMEOUT)
         except Exception as exc:
             await close_client(client)
             if isinstance(exc, DisplayError):
@@ -111,12 +133,12 @@ class PixelDisplay:
         async with self._lock:
             try:
                 if self.save_slot is not None and self.save_slot > 0:
-                    await asyncio.wait_for(
+                    await within(
                         self._client.send_image(str(path), resize_method="fit", save_slot=self.save_slot), GIF_TIMEOUT
                     )
-                    await self._client.show_slot(self.save_slot)
+                    await within(self._client.show_slot(self.save_slot), COMMAND_TIMEOUT)
                 else:
-                    await asyncio.wait_for(self._client.send_image(str(path), resize_method="fit"), GIF_TIMEOUT)
+                    await within(self._client.send_image(str(path), resize_method="fit"), GIF_TIMEOUT)
             except Exception as exc:
                 raise DisplayConnectionError(f"Could not send GIF to display: {path}: {describe(exc)}") from exc
 
@@ -127,7 +149,7 @@ class PixelDisplay:
             raise DisplayError("Display client is not connected.")
         async with self._lock:
             try:
-                await asyncio.wait_for(self._client.send_image(str(path), resize_method="fit"), IMAGE_TIMEOUT)
+                await within(self._client.send_image(str(path), resize_method="fit"), IMAGE_TIMEOUT)
             except Exception as exc:
                 raise DisplayConnectionError(f"Could not send image to display: {path}: {describe(exc)}") from exc
 
