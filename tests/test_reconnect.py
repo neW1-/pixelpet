@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from pixelpet.cli import build_parser, run_with_hot_reload
 from pixelpet.config import load_config
 from pixelpet.daemon import PixelPetDaemon
-from pixelpet.led_driver import DisplayConnectionError, PixelDisplay
+from pixelpet.led_driver import DisplayConnectionError, PixelDisplay, within
 from pixelpet.pet_pack import load_pet
 
 
@@ -103,6 +103,35 @@ class ReconnectTest(unittest.TestCase):
         ):
             asyncio.run(close())
         link.disconnect.assert_awaited_once()
+
+    def test_retries_when_a_connect_never_answers(self) -> None:
+        async def stall() -> None:
+            await asyncio.Event().wait()
+
+        silent = client(connect=stall)
+        restored = client()
+        with patch("pixelpet.led_driver.CONNECT_TIMEOUT", 0.01):
+            delays, output, _ = self.run_loop([silent, restored], 2)
+        self.assertEqual(delays, [1, 3.0])
+        restored.send_image.assert_awaited_once()
+        self.assertIn("Display reconnected.", output)
+
+    def test_gives_up_on_a_call_that_ignores_cancellation(self) -> None:
+        released = asyncio.Event()
+
+        async def stubborn() -> None:
+            while not released.is_set():
+                try:
+                    await released.wait()
+                except asyncio.CancelledError:
+                    continue
+
+        async def attempt() -> None:
+            with self.assertRaises(TimeoutError):
+                await within(stubborn(), 0.01)
+            released.set()
+
+        asyncio.run(attempt())
 
     def test_stalled_transfer_times_out(self) -> None:
         async def stall(*args, **kwargs) -> None:
