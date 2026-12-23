@@ -132,6 +132,21 @@ class HermesPetTest(unittest.TestCase):
                         self.assertGreater(gif.n_frames, 1)
 
 
+    def test_static_idle_screen_uses_the_logo_girl_for_every_hermes_theme(self):
+        from pixelpet.config import HERMES_THEMES
+        from pixelpet.rate_limit_display import render_rate_limits
+
+        with tempfile.TemporaryDirectory() as root:
+            limits = RateLimits("5H", 100, 81, 60, 120)
+            rendered = {theme: render_rate_limits(limits, Path(root), theme) for theme in HERMES_THEMES}
+            # One shared idle frame: no Hermes theme can keep its own role art here.
+            self.assertEqual(len({item.key for item in rendered.values()}), 1)
+            for theme, item in rendered.items():
+                with self.subTest(theme=theme):
+                    self.assertTrue(item.message.startswith("HERMES /"), item.message)
+                    self.assertIn("H 1H00M / W 2H00M", item.message)
+
+
 class HermesRoleSpriteTest(unittest.TestCase):
     """Every configured role must resolve to its own artwork in every Hermes theme."""
 
@@ -504,28 +519,130 @@ class HermesRoleSpriteTest(unittest.TestCase):
             self.assertEqual(self.sprite_bytes(idle.path, (64, 16)), self.sprite_bytes(idle_default.path, (64, 16)))
             self.assertNotEqual(idle.key, done.key)
 
-    def test_idle_artwork_is_the_selected_theme_role_not_the_last_agent(self):
+    def idle_reference(self, root: Path, size=(32, 32)) -> bytes:
+        """The canonical idle frame: theme ``hermes`` showing the logo girl."""
+        daemon = self.daemon(root, size=size)
+        rendered = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="Hermes", backend="hermes"))
+        return self.sprite_bytes(rendered.path, size)
+
+    def test_every_theme_shows_the_logo_girl_when_idle(self):
         from dataclasses import replace
-        from itertools import combinations
 
         from pixelpet.config import HERMES_THEMES
-        from pixelpet.hermes_roles import configured_hermes_role
 
         with tempfile.TemporaryDirectory() as root:
-            idle_by_theme = {}
-            for theme in HERMES_THEMES:
-                daemon = self.daemon(Path(root))
-                daemon.config = replace(daemon.config, theme=theme)
-                for title in ("analyst", "bills", "Hermes"):
-                    sprite = self.sprite_bytes(daemon.render(
-                        StatusSnapshot(Status.IDLE, "idle", title=title, backend="hermes")).path, (64, 16))
-                    with self.subTest(theme=theme, title=title):
-                        self.assertEqual(configured_hermes_role(theme), theme.removeprefix("hermes-"))
-                        idle_by_theme.setdefault(theme, set()).add(sprite)
-            self.assertTrue(all(len(values) == 1 for values in idle_by_theme.values()))
-            firsts = {theme: next(iter(values)) for theme, values in idle_by_theme.items()}
-            for left, right in combinations(HERMES_THEMES, 2):
-                self.assertNotEqual(firsts[left], firsts[right], f"{left} and {right} show the same idle sprite")
+            for size in ((32, 32), (64, 16)):
+                girl = self.idle_reference(Path(root), size)
+                idle_keys, idle_sprites = set(), set()
+                for theme in HERMES_THEMES:
+                    daemon = self.daemon(Path(root), size=size)
+                    daemon.config = replace(daemon.config, theme=theme)
+                    for title in (theme.removeprefix("hermes-"), "bills", "Hermes"):
+                        rendered = daemon.render(StatusSnapshot(Status.IDLE, "idle", title=title, backend="hermes"))
+                        idle_keys.add(rendered.key)
+                        idle_sprites.add(self.sprite_bytes(rendered.path, size))
+                with self.subTest(size=size):
+                    self.assertEqual(idle_sprites, {girl})
+                    # Idle is theme-independent: one shared frame, so no theme can keep its own art.
+                    self.assertEqual(len(idle_keys), 1)
+
+    def test_idle_from_another_backend_keeps_the_theme_fallback(self):
+        from dataclasses import replace
+
+        from pixelpet.hermes_display import hermes_sprite
+
+        with tempfile.TemporaryDirectory() as root:
+            daemon = self.daemon(Path(root))
+            daemon.config = replace(daemon.config, theme="hermes-analyst")
+            rendered = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="analyst", backend="codex"))
+            self.assertEqual(self.sprite_bytes(rendered.path),
+                             self.sprite_bytes(hermes_sprite("analyst", Status.IDLE, daemon.config.assets_dir)))
+            self.assertNotEqual(self.sprite_bytes(rendered.path),
+                                self.sprite_bytes(hermes_sprite("hermes", Status.IDLE, daemon.config.assets_dir)))
+
+    def test_idle_between_active_roles_never_reuses_role_art(self):
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as root:
+            daemon = self.daemon(Path(root), size=(64, 16))
+            daemon.config = replace(daemon.config, theme="hermes-analyst")
+            girl = self.idle_reference(Path(root), (64, 16))
+            analyst = daemon.render(StatusSnapshot(Status.WORKING, "x", title="analyst", backend="hermes"))
+            idle = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="analyst", backend="hermes"))
+            engineer = daemon.render(StatusSnapshot(Status.WORKING, "x", title="engineer", backend="hermes"))
+            done = daemon.render(StatusSnapshot(Status.DONE, "x", title="engineer", backend="hermes"))
+            idle_again = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="engineer", backend="hermes"))
+            self.assertEqual(self.sprite_bytes(idle.path, (64, 16)), girl)
+            self.assertEqual(self.sprite_bytes(idle_again.path, (64, 16)), girl)
+            self.assertEqual(idle.key, idle_again.key)
+            # Active and completion states keep their own agent artwork.
+            for rendered in (analyst, engineer, done):
+                self.assertNotEqual(self.sprite_bytes(rendered.path, (64, 16)), girl)
+            self.assertEqual(len({analyst.key, idle.key, engineer.key, done.key}), 4)
+
+    def test_idle_countdown_keeps_the_logo_girl_and_only_moves_the_text(self):
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as root:
+            daemon = self.daemon(Path(root))
+            daemon.config = replace(daemon.config, theme="hermes-analyst")
+            girl = self.idle_reference(Path(root))
+            first = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="analyst", backend="hermes"))
+            self.assertIn("H 1H00M / W 2H00M", first.message)
+            self.assertEqual(self.sprite_bytes(first.path), girl)
+            daemon.limit_reader.current_status.return_value.rate_limits = RateLimits("5H", 100, 81, 59, 119)
+            second = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="analyst", backend="hermes"))
+            self.assertIn("H 59M / W 1H59M", second.message)
+            self.assertNotEqual(second.key, first.key)
+            self.assertEqual(self.sprite_bytes(second.path), girl)
+
+    def test_last_selected_agent_and_cached_role_idle_art_cannot_survive(self):
+        from dataclasses import replace
+
+        from pixelpet.hermes_display import hermes_sprite
+
+        with tempfile.TemporaryDirectory() as root:
+            daemon = self.daemon(Path(root))
+            analyst_art = self.sprite_bytes(hermes_sprite("analyst", Status.IDLE, daemon.config.assets_dir))
+            bills_art = self.sprite_bytes(hermes_sprite("bills", Status.IDLE, daemon.config.assets_dir))
+            girl = self.sprite_bytes(hermes_sprite("hermes", Status.IDLE, daemon.config.assets_dir))
+            daemon.config = replace(daemon.config, theme="hermes-analyst")
+            daemon.current_snapshot = StatusSnapshot(Status.IDLE, "idle", title="analyst", backend="hermes")
+            first = daemon.render(daemon.current_snapshot)
+            daemon.current_rendered = first
+            daemon.config = replace(daemon.config, theme="hermes-bills")
+            second = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="bills", backend="hermes"))
+            self.assertEqual(first.key, second.key)
+            self.assertEqual(self.sprite_bytes(first.path), girl)
+            self.assertEqual(self.sprite_bytes(second.path), girl)
+            self.assertNotEqual(girl, analyst_art)
+            self.assertNotEqual(girl, bills_art)
+
+    def test_reconnect_and_reconfigure_rehydrate_the_logo_girl(self):
+        import asyncio
+        from dataclasses import replace
+        from unittest.mock import AsyncMock, Mock
+
+        with tempfile.TemporaryDirectory() as root:
+            daemon = self.daemon(Path(root), size=(64, 16))
+            daemon.display = Mock(size=(64, 16), disconnect=AsyncMock())
+            girl = self.idle_reference(Path(root), (64, 16))
+            analyst = daemon.render(StatusSnapshot(Status.WORKING, "x", title="analyst", backend="hermes"))
+            daemon.current_snapshot = StatusSnapshot(Status.WORKING, "x", title="analyst", backend="hermes")
+            daemon.current_rendered = analyst
+            daemon.last_render_key = analyst.key
+            asyncio.run(daemon.drop_connection())
+            self.assertIsNone(daemon.current_rendered)
+            idle = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="analyst", backend="hermes"))
+            self.assertEqual(self.sprite_bytes(idle.path, (64, 16)), girl)
+            self.assertNotEqual(idle.key, analyst.key)
+            # Switching role theme while idle keeps the same idle frame.
+            daemon.config = replace(daemon.config, theme="hermes-engineer")
+            asyncio.run(daemon.reconfigure(daemon.config, daemon.pet, connect=False))
+            self.assertIsNone(daemon.current_rendered)
+            again = daemon.render(StatusSnapshot(Status.IDLE, "idle", title="engineer", backend="hermes"))
+            self.assertEqual(again.key, idle.key)
+            self.assertEqual(self.sprite_bytes(again.path, (64, 16)), girl)
 
     def test_unknown_error_and_other_backend_fallbacks(self):
         with tempfile.TemporaryDirectory() as root:
