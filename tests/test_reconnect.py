@@ -135,6 +135,38 @@ class ReconnectTest(unittest.TestCase):
         asyncio.run(close_client(closed))
         backend._central_manager_delegate.central_manager.cancelPeripheralConnection_.assert_not_called()
 
+    def test_next_connect_withdraws_a_link_that_came_up_after_closing(self) -> None:
+        state = {"value": 0}
+        late = client(connect=OSError("not found"))
+        backend = Mock(_peripheral=Mock(state=lambda: state["value"]))
+        late._session._client = Mock(is_connected=False, _backend=backend)
+        cancel = backend._central_manager_delegate.central_manager.cancelPeripheralConnection_
+
+        async def attempts() -> None:
+            display = PixelDisplay("ONE")
+            with self.assertRaises(DisplayConnectionError):
+                await display.connect()
+            cancel.assert_not_called()
+            state["value"] = 2  # macOS links up after PixelPet gave up on it
+            await display.connect()
+            cancel.assert_called_once_with(backend._peripheral)
+
+        with patch("pypixelcolor.AsyncClient", side_effect=[late, client()]):
+            asyncio.run(attempts())
+
+    def test_sweep_spares_a_link_in_use(self) -> None:
+        live = client()
+        backend = Mock(_peripheral=Mock(state=Mock(return_value=2)))
+        live._session._client = Mock(is_connected=True, _backend=backend)
+
+        async def two_displays() -> None:
+            await PixelDisplay("ONE").connect()
+            await PixelDisplay("TWO").connect()
+
+        with patch("pypixelcolor.AsyncClient", side_effect=[live, client()]):
+            asyncio.run(two_displays())
+        backend._central_manager_delegate.central_manager.cancelPeripheralConnection_.assert_not_called()
+
     def test_gives_up_on_a_call_that_ignores_cancellation(self) -> None:
         released = asyncio.Event()
 

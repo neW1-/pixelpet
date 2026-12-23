@@ -45,11 +45,48 @@ def _ignore_result(task: asyncio.Future) -> None:
         task.exception()
 
 
+# Every panel client this process opened, with how many sweeps found it without a link.
+_opened: dict[Any, int] = {}
+# Clients a display is using right now.
+_in_use: set[int] = set()
+SWEEPS_WITHOUT_LINK = 3
+
+
+def link_of(client: Any) -> Any:
+    return getattr(getattr(client, "_session", None), "_client", None)
+
+
+def release_stale_links() -> None:
+    """Withdraw any link an earlier client still holds or is still trying to open.
+
+    A cancelled connect can reach macOS after that client was closed, and the link
+    then hides the panel from every later attempt. Only the client that opened a
+    link can close it, so sweep them all before connecting again.
+    """
+    for client in list(_opened):
+        if id(client) in _in_use:
+            continue
+        peripheral = getattr(getattr(link_of(client), "_backend", None), "_peripheral", None)
+        if peripheral is None:
+            _opened[client] += 1
+            if _opened[client] >= SWEEPS_WITHOUT_LINK:
+                del _opened[client]
+            continue
+        try:
+            closed = peripheral.state() == 0
+        except Exception:
+            closed = True
+        if closed:
+            del _opened[client]
+        else:
+            withdraw_connect_request(link_of(client))
+
+
 async def close_client(client: Any) -> None:
     # pypixelcolor stops notifications before it closes the link. After the computer
     # sleeps, that step can hang, so close the link itself too. A link left open
     # keeps the panel from advertising, and no reconnect can find it.
-    link = getattr(getattr(client, "_session", None), "_client", None)
+    link = link_of(client)
     try:
         await within(client.disconnect(), DISCONNECT_TIMEOUT)
     except Exception:
@@ -102,7 +139,9 @@ class PixelDisplay:
         except ImportError as exc:
             raise DisplayError("pypixelcolor is not installed. Run `pip install -e .`.") from exc
 
+        release_stale_links()
         client = AsyncClient(self.address)
+        _opened[client] = 0
         try:
             await within(client.connect(), CONNECT_TIMEOUT)
         except Exception as exc:
@@ -125,11 +164,13 @@ class PixelDisplay:
         if width > 0 and height > 0:
             self.size = (width, height)
         self._client = client
+        _in_use.add(id(client))
 
     async def disconnect(self) -> None:
         if self._client is None:
             return
         client, self._client = self._client, None
+        _in_use.discard(id(client))
         await close_client(client)
 
     async def blank(self, cache_dir: Path) -> None:
