@@ -437,6 +437,9 @@ Select `pixel2 hermes` or `pixelwide hermes` to follow the active Hermes profile
 Fixed artwork choices include `hermes-orchestrator`, `hermes-engineer`,
 `hermes-researcher`, `hermes-analyst`, `hermes-reviewer`, `hermes-writer`
 and `hermes-bills`. Each uses HAL-style status and Hermes quota details.
-The active agent name, model and activity scroll past the quota indicators. Concurrent
-agents rotate every 12 seconds; after a brief completion animation, the automatic theme
-returns to the Nous girl and shows the quota reset countdowns.
+The active agent name, model and activity scroll past the quota indicators.
+Whichever Hermes theme is selected, the active agent's own artwork is shown, so
+switching agents never leaves the previous agent's picture on screen.
+Concurrent agents rotate every 12 seconds; after a brief completion animation,
+the automatic theme returns to the Nous girl and shows the quota reset
+countdowns, while a fixed artwork choice keeps that role's artwork.

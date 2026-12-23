@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .assistant_state import StatusSnapshot
+from .hermes_roles import DEFAULT_ROLE, canonical_hermes_role, hermes_profile_name
 from .status import Status
 
 
@@ -88,11 +89,12 @@ def kanban_work(home: Path, now: float) -> list[StatusSnapshot]:
                 continue
             except PermissionError:
                 pass
-            role = str(role).rstrip("~")
-            profile = home / "profiles" / role
+            role = canonical_hermes_role(role)
+            profile = home if role == DEFAULT_ROLE else home / "profiles" / role
             model = session_model(profile, session_id or "") or session_model(home, session_id or "") or override
-            snapshots.append(StatusSnapshot(Status.WORKING, f"{role}: kanban", title=role,
-                                            thread_id=session_id, activity=f"{role} kanban",
+            name = hermes_profile_name(role)
+            snapshots.append(StatusSnapshot(Status.WORKING, f"{name}: kanban", title=name,
+                                            thread_id=session_id, activity=f"{name} kanban",
                                             updated_at_ms=int(now * 1000), backend="hermes", model=model))
     return snapshots
 
@@ -123,7 +125,7 @@ class HermesStateReader:
                 profile_home = unit.get("profile_home")
                 fallback = Path(profile_home).name if profile_home and Path(profile_home) != self.home else profile
                 name = unit.get("profile") or (parts[1] if len(parts) > 2 and parts[0] == "agent" else fallback)
-                name = "Hermes" if name in ("default", "main") else str(name).rstrip("~")
+                name = hermes_profile_name(name)
                 kind = str(unit.get("kind") or "working")
                 activity = str(unit.get("current_tool") or ("thinking" if kind == "chat" else kind))
                 waiting = bool(unit.get("waiting_for_user"))

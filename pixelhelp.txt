@@ -91,3 +91,4 @@ Hermes agent pets (HAL-style quota and activity details)
                    Returns to the Nous girl after completion
   hermes-orchestrator  hermes-engineer  hermes-researcher
   hermes-analyst       hermes-reviewer  hermes-writer  hermes-bills
+                   Any of these still shows the agent that is active
