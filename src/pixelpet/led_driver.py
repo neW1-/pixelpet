@@ -59,6 +59,23 @@ async def close_client(client: Any) -> None:
             await within(link.disconnect(), DISCONNECT_TIMEOUT)
     except Exception:
         pass
+    withdraw_connect_request(link)
+
+
+def withdraw_connect_request(link: Any) -> None:
+    # bleak only withdraws its connect request when its own timeout fires. When we
+    # cancel a connect, macOS keeps trying, links up once the panel advertises, and
+    # holds that link with nobody using it. Withdraw the request, whatever its state.
+    backend = getattr(link, "_backend", None)
+    peripheral = getattr(backend, "_peripheral", None)
+    delegate = getattr(backend, "_central_manager_delegate", None)
+    if peripheral is None or delegate is None:
+        return
+    try:
+        if peripheral.state() != 0:  # CBPeripheralStateDisconnected
+            delegate.central_manager.cancelPeripheralConnection_(peripheral)
+    except Exception:
+        pass
 
 
 class PixelDisplay:

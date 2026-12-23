@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from pixelpet.cli import build_parser, run_with_hot_reload
 from pixelpet.config import load_config
 from pixelpet.daemon import PixelPetDaemon
-from pixelpet.led_driver import DisplayConnectionError, PixelDisplay, within
+from pixelpet.led_driver import DisplayConnectionError, PixelDisplay, close_client, within
 from pixelpet.pet_pack import load_pet
 
 
@@ -115,6 +115,25 @@ class ReconnectTest(unittest.TestCase):
         self.assertEqual(delays, [1, 3.0])
         restored.send_image.assert_awaited_once()
         self.assertIn("Display reconnected.", output)
+
+    def test_withdraws_a_connect_request_that_is_still_pending(self) -> None:
+        pending = client()
+        peripheral = Mock(state=Mock(return_value=1))  # still connecting
+        backend = Mock(_peripheral=peripheral)
+        pending._session._client = Mock(is_connected=False, _backend=backend)
+
+        asyncio.run(close_client(pending))
+        backend._central_manager_delegate.central_manager.cancelPeripheralConnection_.assert_called_once_with(
+            peripheral
+        )
+
+    def test_leaves_a_closed_link_alone(self) -> None:
+        closed = client()
+        backend = Mock(_peripheral=Mock(state=Mock(return_value=0)))
+        closed._session._client = Mock(is_connected=False, _backend=backend)
+
+        asyncio.run(close_client(closed))
+        backend._central_manager_delegate.central_manager.cancelPeripheralConnection_.assert_not_called()
 
     def test_gives_up_on_a_call_that_ignores_cancellation(self) -> None:
         released = asyncio.Event()
