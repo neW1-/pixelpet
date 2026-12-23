@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -11,7 +12,8 @@ from .assistant_state import RateLimits, StatusReader, StatusSnapshot
 from .claude_rate_limits import ClaudeRateLimitReader
 from .claude_state import ClaudeStateReader
 from .hermes_state import HermesStateReader
-from .hermes_display import render_hermes_pet
+from .hermes_display import hermes_sprite, render_hermes_pet
+from .hermes_roles import configured_hermes_role, normalize_hermes_role
 from .hermes_rate_limits import HermesRateLimitReader
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
@@ -23,7 +25,7 @@ from .marquee import STATUS_LABELS, RenderedGif, normalize_message, render_statu
 from .now_playing import NowPlayingReader, render_music
 from .opencode_rate_limits import OpencodeGoRateLimitReader
 from .opencode_state import OpencodeStateReader
-from .pet_pack import PetPack, load_pet
+from .pet_pack import PetPack, PetPackError, load_pet
 from .playback import FrameSequence, gif_frame_sequence
 from .rate_limit_display import render_rate_limits
 from .status import Status, status_priority
@@ -94,9 +96,21 @@ class PixelPetDaemon:
             await self.display.disconnect()
 
     async def drop_connection(self) -> None:
-        """Forget a failed link and whatever the panel was showing."""
+        """Forget a failed link and whatever the panel was showing.
+
+        Reconnecting must show the agent that is active *now*: the cached
+        snapshot, render and stream frames from before the outage could belong
+        to a different agent, so they are discarded along with the sent key.
+        """
         await self.display.disconnect()
         self.last_render_key = None
+        self.last_sent_at = None
+        self.current_snapshot = None
+        self.current_rendered = None
+        self.last_poll_at = None
+        self.stream_sequence = None
+        self.stream_render_key = None
+        self.stream_frame_index = 0
 
     async def reconfigure(self, config: RuntimeConfig, pet: PetPack, *, connect: bool = True) -> None:
         display_changed = display_signature(config) != display_signature(self.config)
@@ -243,6 +257,19 @@ class PixelPetDaemon:
     def static_limits(self) -> bool:
         return self.config.display_mode == "rate_limits" and self.config.theme not in (*LIVE_THEMES, *HERMES_THEMES, "now_playing")
 
+    def hermes_role(self, theme: str, snapshot: StatusSnapshot) -> str:
+        """The agent whose artwork to show.
+
+        A configured active Hermes agent always wins, whichever Hermes theme
+        is selected, so switching agents cannot leave the previous agent's
+        artwork on screen. Idle snapshots, other backends and unknown agents
+        keep the intended fallback: the selected theme's own role, else the
+        default Hermes artwork.
+        """
+        if snapshot.status != Status.IDLE and snapshot.backend == "hermes":
+            return normalize_hermes_role(snapshot.title)
+        return configured_hermes_role(theme) or normalize_hermes_role(theme)
+
     def sleep_seconds(self) -> float:
         if self.config.display_mode == "stocks":
             # Bluetooth takes most of each 100 ms slide frame.
@@ -272,13 +299,15 @@ class PixelPetDaemon:
                 reader = self.hermes_limit_reader
             limits = reader.current_status().rate_limits or RateLimits()
             if self.config.theme in HERMES_THEMES:
-                role = self.config.theme.removeprefix("hermes-")
-                if self.config.theme == "hermes":
-                    role = "hermes" if snapshot.status == Status.IDLE else (snapshot.title or "hermes").lower()
-                    if f"hermes-{role}" not in HERMES_THEMES:
-                        role = "hermes"
-                pet = load_pet(f"hermes-{role}", self.config.assets_dir)
-                return render_hermes_pet(pet.gif_for(snapshot.status), role, snapshot, limits,
+                role = self.hermes_role(self.config.theme, snapshot)
+                try:
+                    source = hermes_sprite(role, snapshot.status, self.config.assets_dir)
+                except PetPackError:
+                    # Last resort so a broken asset deployment cannot stop the tick.
+                    warnings.warn("No Hermes role artwork available; showing the configured pet",
+                                  RuntimeWarning, stacklevel=2)
+                    source = self.pet.gif_for(snapshot.status)
+                return render_hermes_pet(source, role, snapshot, limits,
                                          self.config.marquee.cache_dir, size)
             if size == WIDE_SIZE:
                 if self.config.theme in WIDE_THEMES:
