@@ -439,7 +439,7 @@ Fixed artwork choices include `hermes-orchestrator`, `hermes-engineer`,
 and `hermes-bills`. Each uses HAL-style status and Hermes quota details.
 The active agent name, model and activity scroll past the quota indicators.
 Whichever Hermes theme is selected, the active agent's own artwork is shown, so
-switching agents never leaves the previous agent's picture on screen.
-Concurrent agents rotate every 12 seconds; after a brief completion animation,
-the automatic theme returns to the Nous girl and shows the quota reset
-countdowns, while a fixed artwork choice keeps that role's artwork.
+switching agents never leaves the previous agent's picture on screen. When
+Hermes is idle, every theme shows the Nous girl with the quota reset countdowns.
+Concurrent agents rotate every 12 seconds and keep their artwork through the
+brief completion animation.

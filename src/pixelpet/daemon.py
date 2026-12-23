@@ -13,7 +13,7 @@ from .claude_rate_limits import ClaudeRateLimitReader
 from .claude_state import ClaudeStateReader
 from .hermes_state import HermesStateReader
 from .hermes_display import hermes_sprite, render_hermes_pet
-from .hermes_roles import configured_hermes_role, normalize_hermes_role
+from .hermes_roles import DEFAULT_ROLE, configured_hermes_role, normalize_hermes_role
 from .hermes_rate_limits import HermesRateLimitReader
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
@@ -262,11 +262,14 @@ class PixelPetDaemon:
 
         A configured active Hermes agent always wins, whichever Hermes theme
         is selected, so switching agents cannot leave the previous agent's
-        artwork on screen. Idle snapshots, other backends and unknown agents
-        keep the intended fallback: the selected theme's own role, else the
-        default Hermes artwork.
+        artwork on screen. A truly idle Hermes always shows the default
+        Hermes logo girl, whatever role theme is selected or was active last.
+        Other backends and unknown agents keep the intended fallback: the
+        selected theme's own role, else the default Hermes artwork.
         """
-        if snapshot.status != Status.IDLE and snapshot.backend == "hermes":
+        if snapshot.backend == "hermes":
+            if snapshot.status == Status.IDLE:
+                return DEFAULT_ROLE
             return normalize_hermes_role(snapshot.title)
         return configured_hermes_role(theme) or normalize_hermes_role(theme)
 

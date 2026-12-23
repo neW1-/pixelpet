@@ -10,7 +10,7 @@ from .led_driver import SQUARE_SIZE, WIDE_SIZE
 from .status import Status
 from .config import HERMES_THEMES, THEMES, default_assets_dir
 from .hermes_display import hermes_sprite, render_hermes_pet
-from .hermes_roles import normalize_hermes_role
+from .hermes_roles import DEFAULT_ROLE
 from .marquee import (
     FONT_3X5, RenderedGif, draw_limit_column, draw_panel_message,
     draw_text_unclipped, measure_text, panel_frame_count,
@@ -30,7 +30,8 @@ def render_rate_limits(
     if theme not in THEMES:
         raise ValueError(f"Unknown rate limit theme: {theme}")
     if theme in HERMES_THEMES:
-        role = normalize_hermes_role(theme)
+        # Idle Hermes always shows the logo girl, whatever role theme is selected.
+        role = DEFAULT_ROLE
         source = hermes_sprite(role, Status.IDLE, default_assets_dir())
         return render_hermes_pet(source, role, StatusSnapshot(Status.IDLE, "Idle"), limits, cache_dir, size)
     if theme in PANELS:
