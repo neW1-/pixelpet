@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +33,14 @@ async def within(awaitable: Any, seconds: float) -> Any:
     reply that never arrives would make it wait forever. Give up on the call instead.
     """
     task = asyncio.ensure_future(awaitable)
-    done, _ = await asyncio.wait({task}, timeout=seconds)
-    if not done:
+    try:
+        done, _ = await asyncio.wait({task}, timeout=seconds)
+        if not done:
+            raise TimeoutError
+    except (TimeoutError, asyncio.CancelledError):
         task.cancel()
         task.add_done_callback(_ignore_result)
-        raise TimeoutError
+        raise
     return task.result()
 
 
@@ -45,20 +49,78 @@ def _ignore_result(task: asyncio.Future) -> None:
         task.exception()
 
 
-async def close_client(client: Any) -> None:
+@dataclass(slots=True)
+class _RetiredClient:
+    link: Any
+    connect_task: asyncio.Task[None] | None
+    awaiting_withdrawal: bool
+
+
+_retired: dict[Any, _RetiredClient] = {}
+
+
+def link_of(client: Any) -> Any:
+    return getattr(getattr(client, "_session", None), "_client", None)
+
+
+def release_stale_links() -> None:
+    """Withdraw any link an earlier client still holds or is still trying to open.
+
+    A cancelled connect can reach macOS after that client was closed, and the link
+    then hides the panel from every later attempt. Only the client that opened a
+    link can close it, so sweep them all before connecting again.
+    """
+    for client, retired in list(_retired.items()):
+        if _link_released(client, retired):
+            del _retired[client]
+
+
+async def close_client(client: Any, abandoned_connect: asyncio.Task[None] | None = None) -> None:
     # pypixelcolor stops notifications before it closes the link. After the computer
     # sleeps, that step can hang, so close the link itself too. A link left open
     # keeps the panel from advertising, and no reconnect can find it.
-    link = getattr(getattr(client, "_session", None), "_client", None)
+    link = link_of(client)
+    retired = _RetiredClient(link, abandoned_connect, abandoned_connect is not None)
+    _retired[client] = retired
     try:
-        await within(client.disconnect(), DISCONNECT_TIMEOUT)
-    except Exception:
-        pass
+        try:
+            await within(client.disconnect(), DISCONNECT_TIMEOUT)
+        except Exception:
+            pass
+        try:
+            if link is not None and link.is_connected:
+                await within(link.disconnect(), DISCONNECT_TIMEOUT)
+                retired.awaiting_withdrawal = retired.connect_task is not None and not retired.connect_task.done()
+        except Exception:
+            pass
+    finally:
+        if _link_released(client, retired):
+            _retired.pop(client, None)
+        else:
+            _retired[client] = retired
+
+
+def _link_released(client: Any, retired: _RetiredClient) -> bool:
+    if retired.link is None:
+        retired.link = link_of(client)
+    if retired.connect_task is not None and retired.connect_task.done():
+        retired.connect_task = None
+    connect_running = retired.connect_task is not None
+    backend = getattr(retired.link, "_backend", None)
+    peripheral = getattr(backend, "_peripheral", None)
+    delegate = getattr(backend, "_central_manager_delegate", None)
+    if peripheral is None or delegate is None:
+        return not connect_running
     try:
-        if link is not None and link.is_connected:
-            await within(link.disconnect(), DISCONNECT_TIMEOUT)
+        if peripheral.state() == 0:  # CBPeripheralStateDisconnected
+            # A request cancelled from Python can still reach macOS. A disconnected
+            # reading does not settle it until we have withdrawn the native request.
+            return not connect_running and not retired.awaiting_withdrawal
+        delegate.central_manager.cancelPeripheralConnection_(peripheral)
     except Exception:
-        pass
+        return False
+    retired.awaiting_withdrawal = connect_running
+    return False
 
 
 class PixelDisplay:
@@ -85,12 +147,17 @@ class PixelDisplay:
         except ImportError as exc:
             raise DisplayError("pypixelcolor is not installed. Run `pip install -e .`.") from exc
 
+        release_stale_links()
         client = AsyncClient(self.address)
+        connect_task = asyncio.create_task(client.connect())
         try:
-            await within(client.connect(), CONNECT_TIMEOUT)
-        except Exception as exc:
+            await within(connect_task, CONNECT_TIMEOUT)
+        except (Exception, asyncio.CancelledError) as exc:
             # A half-open link would keep the panel from advertising again.
-            await close_client(client)
+            abandoned_connect = connect_task if not connect_task.done() or connect_task.cancelled() else None
+            await close_client(client, abandoned_connect)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise DisplayConnectionError(f"Could not connect to display {self.address}: {describe(exc)}") from exc
         try:
             info = client.get_device_info()
@@ -100,9 +167,9 @@ class PixelDisplay:
                 raise DisplayError(f"Expected a 32x32 or 64x16 display, got {width}x{height}.")
             if self.brightness is not None:
                 await within(client.set_brightness(int(self.brightness)), COMMAND_TIMEOUT)
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             await close_client(client)
-            if isinstance(exc, DisplayError):
+            if isinstance(exc, (DisplayError, asyncio.CancelledError)):
                 raise
             raise DisplayConnectionError(f"Could not initialize display {self.address}: {describe(exc)}") from exc
         if width > 0 and height > 0:
