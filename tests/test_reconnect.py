@@ -21,6 +21,7 @@ class StopLoop(Exception):
 
 def client(**effects) -> Mock:
     mock = Mock(connect=AsyncMock(), disconnect=AsyncMock(), set_brightness=AsyncMock(), send_image=AsyncMock())
+    mock._session._client = None
     mock.get_device_info.return_value = Mock(width=64, height=16)
     for name, effect in effects.items():
         getattr(mock, name).side_effect = effect
@@ -136,24 +137,81 @@ class ReconnectTest(unittest.TestCase):
         asyncio.run(close_client(closed))
         backend._central_manager_delegate.central_manager.cancelPeripheralConnection_.assert_not_called()
 
-    def test_next_connect_withdraws_a_link_that_came_up_after_closing(self) -> None:
-        state = {"value": 0}
-        late = client(connect=OSError("not found"))
-        backend = Mock(_peripheral=Mock(state=lambda: state["value"]))
+    def test_withdraws_a_late_link_after_an_intervening_retry(self) -> None:
+        async def stall() -> None:
+            await asyncio.Event().wait()
+
+        state = 0
+        late = client(connect=stall)
+        peripheral = Mock(state=lambda: state)
+        backend = Mock(_peripheral=peripheral)
         late._session._client = Mock(is_connected=False, _backend=backend)
         cancel = backend._central_manager_delegate.central_manager.cancelPeripheralConnection_
 
+        def finish_disconnect(_peripheral: Mock) -> None:
+            nonlocal state
+            state = 0
+
+        cancel.side_effect = finish_disconnect
+
+        async def connect_if_advertising() -> None:
+            if state == 2:
+                raise OSError("panel is connected and no longer advertising")
+
         async def attempts() -> None:
+            nonlocal state
             display = PixelDisplay("ONE")
+            with self.assertRaisesRegex(DisplayConnectionError, "TimeoutError"):
+                await display.connect()
             with self.assertRaises(DisplayConnectionError):
                 await display.connect()
             cancel.assert_not_called()
-            state["value"] = 2  # macOS links up after PixelPet gave up on it
+            state = 2  # macOS links up after PixelPet gave up on it.
             await display.connect()
-            cancel.assert_called_once_with(backend._peripheral)
+            cancel.assert_called_once_with(peripheral)
 
-        with patch("pypixelcolor.AsyncClient", side_effect=[late, client()]):
+        with (
+            patch("pixelpet.led_driver.CONNECT_TIMEOUT", 0.02),
+            patch(
+                "pypixelcolor.AsyncClient",
+                side_effect=[
+                    late,
+                    client(connect=OSError("panel is not advertising yet")),
+                    client(connect=connect_if_advertising),
+                ],
+            ),
+        ):
             asyncio.run(attempts())
+
+    def test_cancelling_a_connect_releases_its_pending_link(self) -> None:
+        async def attempt() -> None:
+            started = asyncio.Event()
+            stopped = asyncio.Event()
+
+            async def stall() -> None:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.set()
+
+            pending = client(connect=stall)
+            peripheral = Mock(state=Mock(return_value=1))
+            backend = Mock(_peripheral=peripheral)
+            pending._session._client = Mock(is_connected=False, _backend=backend)
+            cancel = backend._central_manager_delegate.central_manager.cancelPeripheralConnection_
+
+            with patch("pypixelcolor.AsyncClient", return_value=pending):
+                connect = asyncio.create_task(PixelDisplay("ONE").connect())
+                await started.wait()
+                connect.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await connect
+
+            self.assertTrue(stopped.is_set())
+            cancel.assert_called_once_with(peripheral)
+
+        asyncio.run(attempt())
 
     def test_sweep_spares_a_link_in_use(self) -> None:
         live = client()
