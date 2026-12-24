@@ -45,10 +45,8 @@ def _ignore_result(task: asyncio.Future) -> None:
         task.exception()
 
 
-# Every panel client this process opened, with how many sweeps found it without a link.
-_opened: dict[Any, int] = {}
-# Clients a display is using right now.
-_in_use: set[int] = set()
+# Clients handed to cleanup, with how many sweeps found them without a link.
+_retired: dict[Any, int] = {}
 SWEEPS_WITHOUT_LINK = 3
 
 
@@ -63,26 +61,25 @@ def release_stale_links() -> None:
     then hides the panel from every later attempt. Only the client that opened a
     link can close it, so sweep them all before connecting again.
     """
-    for client in list(_opened):
-        if id(client) in _in_use:
-            continue
+    for client in list(_retired):
         peripheral = getattr(getattr(link_of(client), "_backend", None), "_peripheral", None)
         if peripheral is None:
-            _opened[client] += 1
-            if _opened[client] >= SWEEPS_WITHOUT_LINK:
-                del _opened[client]
+            _retired[client] += 1
+            if _retired[client] >= SWEEPS_WITHOUT_LINK:
+                del _retired[client]
             continue
         try:
             closed = peripheral.state() == 0
         except Exception:
             closed = True
         if closed:
-            del _opened[client]
+            del _retired[client]
         else:
             withdraw_connect_request(link_of(client))
 
 
 async def close_client(client: Any) -> None:
+    _retired[client] = 0
     # pypixelcolor stops notifications before it closes the link. After the computer
     # sleeps, that step can hang, so close the link itself too. A link left open
     # keeps the panel from advertising, and no reconnect can find it.
@@ -141,7 +138,6 @@ class PixelDisplay:
 
         release_stale_links()
         client = AsyncClient(self.address)
-        _opened[client] = 0
         try:
             await within(client.connect(), CONNECT_TIMEOUT)
         except Exception as exc:
@@ -164,13 +160,11 @@ class PixelDisplay:
         if width > 0 and height > 0:
             self.size = (width, height)
         self._client = client
-        _in_use.add(id(client))
 
     async def disconnect(self) -> None:
         if self._client is None:
             return
         client, self._client = self._client, None
-        _in_use.discard(id(client))
         await close_client(client)
 
     async def blank(self, cache_dir: Path) -> None:

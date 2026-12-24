@@ -29,6 +29,7 @@ def client(**effects) -> Mock:
 
 class ReconnectTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(patch.dict("pixelpet.led_driver._retired", clear=True))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "config.toml"
@@ -166,6 +167,33 @@ class ReconnectTest(unittest.TestCase):
         with patch("pypixelcolor.AsyncClient", side_effect=[live, client()]):
             asyncio.run(two_displays())
         backend._central_manager_delegate.central_manager.cancelPeripheralConnection_.assert_not_called()
+
+    def test_sweep_spares_a_display_still_initializing(self) -> None:
+        async def two_displays() -> None:
+            setting_brightness = asyncio.Event()
+            release_brightness = asyncio.Event()
+
+            async def set_brightness(_level: int) -> None:
+                setting_brightness.set()
+                await release_brightness.wait()
+
+            first = client(set_brightness=set_brightness)
+            peripheral = Mock(state=Mock(return_value=2))
+            backend = Mock(_peripheral=peripheral)
+            first._session._client = Mock(is_connected=True, _backend=backend)
+            cancel = backend._central_manager_delegate.central_manager.cancelPeripheralConnection_
+
+            with patch("pypixelcolor.AsyncClient", side_effect=[first, client()]):
+                connect = asyncio.create_task(PixelDisplay("ONE").connect())
+                await setting_brightness.wait()
+                try:
+                    await PixelDisplay("TWO").connect()
+                    cancel.assert_not_called()
+                finally:
+                    release_brightness.set()
+                    await connect
+
+        asyncio.run(two_displays())
 
     def test_gives_up_on_a_call_that_ignores_cancellation(self) -> None:
         released = asyncio.Event()
