@@ -14,6 +14,7 @@ from .claude_state import ClaudeStateReader
 from .hermes_state import HermesStateReader
 from .hermes_display import hermes_sprite, render_hermes_pet
 from .hermes_roles import DEFAULT_ROLE, configured_hermes_role, normalize_hermes_role
+from .hermes_metrics import metric_for_snapshot, read_local_tokens_per_second
 from .hermes_rate_limits import HermesRateLimitReader
 from .codex_rate_limits import CodexRateLimitReader
 from .codex_state import CodexStateReader
@@ -33,6 +34,10 @@ from .stocks import StockReader, StockSlider, render_stock
 from .vscode_state import VscodeStateReader
 from .wide_display import render_wide_pet
 from .wide_themes import WIDE_THEMES, render_wide_theme
+
+
+def _metric_percent(value: int | None) -> str:
+    return "--" if value is None else str(value)
 
 
 class Display(Protocol):
@@ -67,6 +72,7 @@ class PixelPetDaemon:
     stream_frame_index: int = 0
     limit_reader: StatusReader | None = None
     hermes_limit_reader: StatusReader | None = None
+    auto_go_limit_reader: StatusReader | None = None
     stock_slider: StockSlider = field(default_factory=StockSlider)
     slide_send_seconds: float = 0.0
 
@@ -149,6 +155,7 @@ class PixelPetDaemon:
         if reader_changed:
             self.limit_reader = None
             self.hermes_limit_reader = None
+            self.auto_go_limit_reader = None
             self.current_snapshot = None
             self.last_poll_at = None
         self.display = next_display
@@ -300,7 +307,36 @@ class PixelPetDaemon:
                 if self.hermes_limit_reader is None:
                     self.hermes_limit_reader = HermesRateLimitReader(self.config.hermes_home)
                 reader = self.hermes_limit_reader
-            limits = reader.current_status().rate_limits or RateLimits()
+            auto_hermes_active = (self.config.theme in HERMES_THEMES
+                                  and self.config.limits_backend == "auto"
+                                  and snapshot.status != Status.IDLE)
+            limits = RateLimits() if auto_hermes_active else (reader.current_status().rate_limits or RateLimits())
+            metric_label = None
+            if self.config.theme in HERMES_THEMES and self.config.limits_backend == "auto":
+                if snapshot.status == Status.IDLE:
+                    # Idle retains the configured cloud countdown by default.
+                    pass
+                else:
+                    metric = metric_for_snapshot(snapshot)
+                    if metric == "codex":
+                        if self.hermes_limit_reader is None:
+                            self.hermes_limit_reader = HermesRateLimitReader(self.config.hermes_home)
+                        limits = self.hermes_limit_reader.current_status().rate_limits or RateLimits()
+                        metric_label = f"CODEX H{_metric_percent(limits.short_remaining)} W{_metric_percent(limits.weekly_remaining)} LEFT"
+                    elif metric == "go":
+                        if self.auto_go_limit_reader is None:
+                            self.auto_go_limit_reader = OpencodeGoRateLimitReader()
+                        limits = self.auto_go_limit_reader.current_status().rate_limits or RateLimits()
+                        metric_label = f"GO H{_metric_percent(limits.short_shown)} W{_metric_percent(limits.weekly_shown)} USED"
+                    elif metric == "local":
+                        sample = read_local_tokens_per_second()
+                        metric_label = "LOCAL LAST -- TOK/S" if sample is None else f"LOCAL LAST {sample[0]:g} TOK/S"
+                        if sample is not None and sample[1] != "age unknown":
+                            metric_label += f" {sample[1].upper()}"
+                        limits = RateLimits()
+                    else:
+                        limits = RateLimits()
+                        metric_label = "PROVIDER UNKNOWN"
             if self.config.theme in HERMES_THEMES:
                 role = self.hermes_role(self.config.theme, snapshot)
                 try:
@@ -311,7 +347,7 @@ class PixelPetDaemon:
                                   RuntimeWarning, stacklevel=2)
                     source = self.pet.gif_for(snapshot.status)
                 return render_hermes_pet(source, role, snapshot, limits,
-                                         self.config.marquee.cache_dir, size)
+                                         self.config.marquee.cache_dir, size, metric_label=metric_label)
             if size == WIDE_SIZE:
                 if self.config.theme in WIDE_THEMES:
                     return render_wide_theme(self.config.theme, snapshot, limits, self.config.marquee.cache_dir)
@@ -415,8 +451,9 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
     if config.display_mode == "rate_limits" and config.theme in HERMES_THEMES:
         return HermesStateReader(config.hermes_home, min(config.done_timeout_seconds, 5))
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
-        reader = build_state_reader(config.limits_backend, config)
-        if config.limits_backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
+        backend = "hermes_agent" if config.limits_backend == "auto" else config.limits_backend
+        reader = build_state_reader(backend, config)
+        if backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
             return CompositeStatusReader([(config.limits_backend, reader), ("hermes_agent", build_state_reader("hermes_agent", config))])
         return reader
     if config.display_mode == "rate_limits":
@@ -434,8 +471,9 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
 
 class RecentLimitReader:
     def __init__(self, config: RuntimeConfig) -> None:
+        backend = "hermes_agent" if config.limits_backend == "auto" else config.limits_backend
         self.state = CompositeStatusReader([
-            (config.limits_backend, build_state_reader(config.limits_backend, config)),
+            (backend, build_state_reader(backend, config)),
             ("hermes_agent", build_state_reader("hermes_agent", config)),
         ])
         self.regular = limit_reader_for_config(config)

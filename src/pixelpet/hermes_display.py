@@ -17,7 +17,7 @@ from .status import Status
 from .wide_display import _percent
 
 # Bump when the artwork or layout changes so old cached frames are never reused.
-RENDERER_VERSION = "hermes-pet-v2"
+RENDERER_VERSION = "hermes-pet-v4"
 
 
 def hermes_sprite(role: str, status: Status, assets_dir: Path) -> Path:
@@ -47,7 +47,8 @@ def hermes_sprite(role: str, status: Status, assets_dir: Path) -> Path:
 
 
 def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
-                      limits: RateLimits, cache: Path, size: tuple[int, int]) -> RenderedGif:
+                      limits: RateLimits, cache: Path, size: tuple[int, int],
+                      *, metric_label: str | None = None) -> RenderedGif:
     model = snapshot.model or "MODEL --"
     label = STATUS_LABELS[snapshot.status]
     agent = role if snapshot.status == Status.IDLE else hermes_profile_name(snapshot.title or role)
@@ -58,8 +59,10 @@ def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
         # Hermes activity includes the profile name, which is already in the lane.
         activity = snapshot.activity.removeprefix((snapshot.title or "") + " ")
         details.append(activity.upper())
+    if metric_label:
+        details.append(metric_label)
     message = normalize_message(" / ".join(details), snapshot.status, 100)
-    quota = f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
+    quota = metric_label or f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
     content = (role, source.resolve(), source.stat().st_mtime_ns, message, quota, size)
     key = hashlib.sha256(f"{RENDERER_VERSION}|{content}".encode()).hexdigest()[:24]
     output = cache / f"{key}.gif"
@@ -80,13 +83,22 @@ def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
                 offset = 2 * max(0, index - 7)
                 draw_text_unclipped(ImageDraw.Draw(lane), message, -offset, 0, "#e8f4ff")
                 image.paste(lane, (17, 1))
-                draw_text_unclipped(draw, quota, 17 + max(0, (47 - measure_text(quota)) // 2), 10, "#bbcede")
+                metric_lane = Image.new("RGB", (47, 5))
+                quota_text = quota if metric_label else f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
+                metric_offset = 2 * max(0, index - 7) if metric_label else 0
+                draw_text_unclipped(ImageDraw.Draw(metric_lane), quota_text, -metric_offset, 0, "#bbcede")
+                image.paste(metric_lane, (17, 10))
             else:
                 image = sprite.copy()
                 draw = ImageDraw.Draw(image)
                 draw_status_badge(draw, snapshot.status, index, "hermes")
                 draw_limit_column(draw, limits)
                 draw_panel_message(draw, message, index)
+                if metric_label:
+                    metric_lane = Image.new("RGB", (32, 5))
+                    draw_text_unclipped(ImageDraw.Draw(metric_lane), metric_label,
+                                        -2 * max(0, index - 7), 0, "#bbcede")
+                    image.paste(metric_lane, (0, 27))
             frames.append(image)
         frames[0].save(output, save_all=True, append_images=frames[1:], duration=duration, loop=0)
     return RenderedGif(output, key, message, count * duration / 1000)
