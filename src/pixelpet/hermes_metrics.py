@@ -91,7 +91,19 @@ def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
                     or (current.st_dev, current.st_ino) != identity
                     or after.st_size != info.st_size or after.st_mtime_ns != info.st_mtime_ns
                     or current.st_size != info.st_size or current.st_mtime_ns != info.st_mtime_ns):
-                _sources[key] = None
+                # An ordinary append may race our bounded snapshot. Do not
+                # publish that inconsistent read, but retain the last verified
+                # anchor so the next stable poll can distinguish growth from a
+                # replacement. Only quarantine on a detected discontinuity.
+                ordinary_growth = (
+                    not changed and stat.S_ISREG(current.st_mode)
+                    and (after.st_dev, after.st_ino) == identity
+                    and (current.st_dev, current.st_ino) == identity
+                    and after.st_size >= info.st_size and current.st_size >= info.st_size
+                    and max(after.st_size, current.st_size) > info.st_size
+                )
+                if not ordinary_growth:
+                    _sources[key] = None
                 return None
         finally:
             os.close(fd)

@@ -112,6 +112,25 @@ class HermesProviderMetricTest(unittest.TestCase):
             with path.open("a") as f: f.write(line.replace("35.08", "41.00"))
             self.assertEqual(read_timing_log(path), (41.0, "age unknown"))
 
+    def test_ordinary_append_race_recovers_on_first_stable_poll(self):
+        from pixelpet.hermes_metrics import read_timing_log
+        line = "1200.00.000.000 I slot print_timing: id  0 | task 12345 | eval time = 4218.59 ms / 149 tokens ( 28.31 ms per token, 35.08 tokens per second)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "server.log"; path.write_text(line)
+            self.assertEqual(read_timing_log(path), (35.08, "age unknown"))
+            original_read = os.read
+            appended = False
+            def race(fd, count):
+                nonlocal appended
+                if not appended:
+                    appended = True
+                    with path.open("a") as writer: writer.write(line.replace("35.08", "40.00"))
+                return original_read(fd, count)
+            with patch("pixelpet.hermes_metrics.os.read", side_effect=race):
+                self.assertIsNone(read_timing_log(path))
+            self.assertEqual(read_timing_log(path), (40.0, "age unknown"))
+            self.assertEqual(read_timing_log(path), (40.0, "age unknown"))
+
     def test_real_log_spacing_and_other_timing_labels(self):
         from pixelpet.hermes_metrics import read_timing_log
         line = "1200.00.000.000 I slot print_timing: id  0 | task 12345 |        eval time =    4218.59 ms /   149 tokens (   28.31 ms per token,    35.08 tokens per second)\n"
