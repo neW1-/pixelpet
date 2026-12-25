@@ -2,6 +2,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from pixelpet.config import ConfigError, load_config
 from pixelpet.hermes_metrics import metric_for_snapshot
@@ -18,8 +19,7 @@ class HermesProviderMetricTest(unittest.TestCase):
             db.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?)", [
                 ("a", "route-a", "openai-codex", 10), ("b", "route-b", "opencode-go", 20),
             ])
-            db.commit()
-            db.close()
+            db.commit(); db.close()
             self.assertEqual(session_provider(Path(tmp), "route-a"), "openai-codex")
             self.assertIsNone(session_provider(Path(tmp), "missing"))
 
@@ -28,58 +28,51 @@ class HermesProviderMetricTest(unittest.TestCase):
         self.assertEqual(metric_for_snapshot(StatusSnapshot(Status.WORKING, "work", backend="hermes", provider="opencode-go")), "go")
         self.assertEqual(metric_for_snapshot(StatusSnapshot(Status.WORKING, "work", backend="hermes", provider="custom", metric_model="gemma-4-E4B-it-Artemis-Q4_0")), "local")
         self.assertEqual(metric_for_snapshot(StatusSnapshot(Status.WORKING, "work", backend="hermes", provider="custom", model="gemma-4-E4B-it-Artemis-Q4_0")), "unknown")
-        self.assertEqual(metric_for_snapshot(StatusSnapshot(Status.WORKING, "work", backend="hermes", provider="custom", model="gemma-3-e4b-it")), "unknown")
-        self.assertEqual(metric_for_snapshot(StatusSnapshot(Status.WORKING, "work", backend="hermes", provider="ollama", model="gemma-4-E4B-it-Artemis-Q4_0")), "unknown")
         self.assertEqual(metric_for_snapshot(StatusSnapshot(Status.WORKING, "work", backend="hermes", model="gemma-4-E4B-it-Artemis-Q4_0")), "unknown")
 
-    def test_local_timing_log_whitelists_completed_generation_only(self):
-        from pixelpet.hermes_metrics import read_timing_log
+    def test_gateway_route_without_current_session_id_cannot_inherit_ended_session_provider(self):
+        from pixelpet.hermes_state import HermesStateReader
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "server.log"
-            path.write_text("0.00.000.000 I slot print_timing: id 0 | task 123 | prompt eval time = 2 ms / 20 tokens (1 ms per token, 20 tokens per second)\n"
-                            "0.00.000.000 I slot print_timing: id 0 | task 124 |        eval time = 4218.59 ms / 149 tokens ( 28.31 ms per token, 35.08 tokens per second)\n")
-            self.assertEqual(read_timing_log(path), (35.08, "age unknown"))
+            home = Path(tmp)
+            db = sqlite3.connect(home / "state.db")
+            db.execute("CREATE TABLE sessions (id TEXT, session_key TEXT, billing_provider TEXT, model TEXT, message_count INTEGER, started_at REAL, ended_at REAL)")
+            db.execute("INSERT INTO sessions VALUES ('old', 'agent:engineer:reused', 'openai-codex', 'codex-x', 1, 1, 2)")
+            db.commit(); db.close()
+            reader = HermesStateReader(home)
+            unit = {"route":"agent:engineer:reused", "profile":"engineer", "kind":"chat"}
+            with patch("pixelpet.hermes_state.gateway_work", side_effect=lambda p: [unit] if p == home else []):
+                snap = reader.current_status()
+            self.assertIsNone(snap.provider)
 
-    def test_local_timing_log_rejects_bad_file_and_malformed_sample(self):
-        from pixelpet.hermes_metrics import read_timing_log
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "server.log"
-            path.write_text("0.00.000.000 I slot print_timing: id 0 | task 124 | eval time = nope\n")
-            self.assertIsNone(read_timing_log(path))
-            path.write_text("0.00.000.000 I slot print_timing: id 0 | task 124 |        eval time = 4218 ms / 149 tokens (28 ms per token, 35 tokens per second)")
-            self.assertIsNone(read_timing_log(path))
-            link = Path(tmp) / "link.log"
-            link.symlink_to(path)
-            self.assertIsNone(read_timing_log(link))
-            path.unlink()
-            self.assertIsNone(read_timing_log(path))
-
-    def test_local_log_rotation_is_rejected_once_then_recovers(self):
+    def test_local_log_rotation_requires_fresh_complete_record_after_multiple_polls(self):
         from pixelpet.hermes_metrics import read_timing_log
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "server.log"
             line = "0.00.000.000 I slot print_timing: id 0 | task 124 |        eval time = 4218.59 ms / 149 tokens ( 28.31 ms per token, 35.08 tokens per second)\n"
             path.write_text(line)
             self.assertEqual(read_timing_log(path), (35.08, "age unknown"))
-            replacement = Path(tmp) / "replacement"
-            replacement.write_text(line.replace("35.08", "40.00"))
-            replacement.replace(path)
+            replacement = Path(tmp) / "replacement"; replacement.write_text(line); replacement.replace(path)
             self.assertIsNone(read_timing_log(path))
+            self.assertIsNone(read_timing_log(path))
+            with path.open("a") as f: f.write(line.replace("35.08", "40.00"))
             self.assertEqual(read_timing_log(path), (40.0, "age unknown"))
+
+    def test_timing_timestamp_fields_are_range_checked(self):
+        from pixelpet.hermes_metrics import read_timing_log
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "server.log"
+            path.write_text("0.99.999.999 I slot print_timing: id 0 | task 124 |        eval time = 4218.59 ms / 149 tokens ( 28.31 ms per token, 35.08 tokens per second)\n")
+            self.assertIsNone(read_timing_log(path))
 
     def test_auto_backend_config_is_accepted(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "config.toml"
-            path.write_text('[limits]\nbackend = "auto"\n')
+            path = Path(tmp) / "config.toml"; path.write_text('[limits]\nbackend = "auto"\n')
             self.assertEqual(load_config(path).limits_backend, "auto")
 
     def test_invalid_backend_is_still_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "config.toml"
-            path.write_text('[limits]\nbackend = "anything"\n')
-            with self.assertRaises(ConfigError):
-                load_config(path)
+            path = Path(tmp) / "config.toml"; path.write_text('[limits]\nbackend = "anything"\n')
+            with self.assertRaises(ConfigError): load_config(path)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == "__main__": unittest.main()

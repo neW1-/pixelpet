@@ -182,7 +182,9 @@ class HermesStateReader:
                 live_model = unit.get("model")
                 live_provider = unit.get("billing_provider") or unit.get("provider")
                 metric_model = None
-                identifier = str(unit.get("session") or route)
+                # Route identifiers can be reused after a run ends; only an explicit
+                # gateway session id proves that persisted evidence is current.
+                identifier = str(unit.get("session") or "")
                 profile_path = self.home if name == "Hermes" else self.home / "profiles" / name
                 if live_model and live_provider:
                     model, provider = str(live_model), str(live_provider)

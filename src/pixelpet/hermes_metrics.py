@@ -13,12 +13,13 @@ LOCAL_TIMING_LOG = Path.home() / ".hermes/runtimes/gemma-64k/server-e4b.log"
 MAX_TAIL_BYTES = 256 * 1024
 MAX_LINES = 1000
 _TIMING = re.compile(
-    r"^\d{1,2}\.\d{2}\.\d{3}\.\d{3} I slot print_timing: id \d+ \| task \d+ \|"
+    r"^(\d{1,2})\.(\d{2})\.(\d{3})\.(\d{3}) I slot print_timing: id \d+ \| task \d+ \|"
     r"\s+eval time = ([0-9]+(?:\.[0-9]+)?) ms / ([0-9]+) tokens "
     r"\(\s*([0-9]+(?:\.[0-9]+)?) ms per token, ([0-9]+(?:\.[0-9]+)?) tokens per second\)$"
 )
 _TIMING_MARKER = "slot print_timing:"
 _last_source_fingerprint: dict[str, tuple[int, int, int]] = {}
+_pending_fresh_start: dict[str, tuple[int, int] | None] = {}
 
 
 def metric_for_snapshot(snapshot: StatusSnapshot) -> str:
@@ -41,11 +42,17 @@ def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
         before = os.stat(path, follow_symlinks=False)
         key = str(path.absolute())
         fingerprint = (before.st_ino, before.st_size, before.st_mtime_ns)
-        changed = key in _last_source_fingerprint and fingerprint != _last_source_fingerprint[key]
+        previous = _last_source_fingerprint.get(key)
+        fresh_start = _pending_fresh_start.get(key)
+        if previous is not None and (fingerprint[0] != previous[0] or fingerprint[1] < previous[1]):
+            _pending_fresh_start[key] = (fingerprint[0], fingerprint[1])
+            _last_source_fingerprint[key] = fingerprint
+            return None
+        if fresh_start is not None:
+            if fingerprint[0] != fresh_start[0] or fingerprint[1] <= fresh_start[1]:
+                return None
         _last_source_fingerprint[key] = fingerprint
     except OSError:
-        return None
-    if changed:
         return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -72,6 +79,13 @@ def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
     except (OSError, ValueError):
         return None
 
+    fresh_offset = fresh_start[1] if fresh_start is not None else None
+    if fresh_offset is not None:
+        tail_start = info.st_size - length
+        if fresh_offset < tail_start:
+            return None
+        data = data[fresh_offset - tail_start:]
+        _pending_fresh_start.pop(key, None)
     lines = bytes(data).splitlines(keepends=True)
     if len(lines) > MAX_LINES:
         return None
@@ -91,7 +105,10 @@ def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
         match = _TIMING.fullmatch(line)
         if match is None:
             return None
-        duration, tokens, ms_per_token, rate = map(float, match.groups())
+        clock = tuple(map(int, match.groups()[:4]))
+        duration, tokens, ms_per_token, rate = map(float, match.groups()[4:])
+        if clock[1] > 59 or clock[2] > 999 or clock[3] > 999:
+            return None
         if (not all(math.isfinite(v) for v in (duration, tokens, ms_per_token, rate))
                 or not (0 < duration <= 86_400_000 and 0 < tokens <= 10_000_000
                         and 0 < ms_per_token <= 86_400_000 and 0 < rate <= 1_000_000)):

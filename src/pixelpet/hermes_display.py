@@ -17,7 +17,7 @@ from .status import Status
 from .wide_display import _percent
 
 # Bump when the artwork or layout changes so old cached frames are never reused.
-RENDERER_VERSION = "hermes-pet-v3"
+RENDERER_VERSION = "hermes-pet-v4"
 
 
 def hermes_sprite(role: str, status: Status, assets_dir: Path) -> Path:
@@ -84,8 +84,9 @@ def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
                 draw_text_unclipped(ImageDraw.Draw(lane), message, -offset, 0, "#e8f4ff")
                 image.paste(lane, (17, 1))
                 metric_lane = Image.new("RGB", (47, 5))
-                metric_offset = 2 * max(0, index - 7)
-                draw_text_unclipped(ImageDraw.Draw(metric_lane), quota, -metric_offset, 0, "#bbcede")
+                quota_text = quota if metric_label else f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
+                metric_offset = 2 * max(0, index - 7) if metric_label else 0
+                draw_text_unclipped(ImageDraw.Draw(metric_lane), quota_text, -metric_offset, 0, "#bbcede")
                 image.paste(metric_lane, (17, 10))
             else:
                 image = sprite.copy()

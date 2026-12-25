@@ -471,8 +471,9 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
 
 class RecentLimitReader:
     def __init__(self, config: RuntimeConfig) -> None:
+        backend = "hermes_agent" if config.limits_backend == "auto" else config.limits_backend
         self.state = CompositeStatusReader([
-            (config.limits_backend, build_state_reader(config.limits_backend, config)),
+            (backend, build_state_reader(backend, config)),
             ("hermes_agent", build_state_reader("hermes_agent", config)),
         ])
         self.regular = limit_reader_for_config(config)
