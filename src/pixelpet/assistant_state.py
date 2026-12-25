@@ -81,6 +81,7 @@ class StatusSnapshot:
     playback_progress: float | None = None
     model: str | None = None
     provider: str | None = None
+    metric_model: str | None = None
 
 
 class StatusReader(Protocol):

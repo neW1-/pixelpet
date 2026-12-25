@@ -5,7 +5,6 @@ import math
 import os
 import re
 import stat
-import time
 from pathlib import Path
 
 from .assistant_state import StatusSnapshot
@@ -19,13 +18,13 @@ _TIMING = re.compile(
     r"\(\s*([0-9]+(?:\.[0-9]+)?) ms per token, ([0-9]+(?:\.[0-9]+)?) tokens per second\)$"
 )
 _TIMING_MARKER = "slot print_timing:"
-_local_cache: tuple[float, tuple[float, str] | None] = (0.0, None)
+_last_source_fingerprint: dict[str, tuple[int, int, int]] = {}
 
 
 def metric_for_snapshot(snapshot: StatusSnapshot) -> str:
     """Select only from actual provider evidence linked to this snapshot."""
     provider = (snapshot.provider or "").strip().lower()
-    model = (snapshot.model or "").strip().lower()
+    model = (snapshot.metric_model or "").strip().lower()
     if provider == "openai-codex":
         return "codex"
     if provider == "opencode-go":
@@ -37,6 +36,17 @@ def metric_for_snapshot(snapshot: StatusSnapshot) -> str:
 
 def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
     """Read only complete, strictly-whitelisted generation timing lines from a bounded tail."""
+    global _last_source_fingerprint
+    try:
+        before = os.stat(path, follow_symlinks=False)
+        key = str(path.absolute())
+        fingerprint = (before.st_ino, before.st_size, before.st_mtime_ns)
+        changed = key in _last_source_fingerprint and fingerprint != _last_source_fingerprint[key]
+        _last_source_fingerprint[key] = fingerprint
+    except OSError:
+        return None
+    if changed:
+        return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
@@ -91,10 +101,6 @@ def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
 
 
 def read_local_tokens_per_second() -> tuple[float, str] | None:
-    global _local_cache
-    now = time.monotonic()
-    if now < _local_cache[0]:
-        return _local_cache[1]
-    result = read_timing_log()
-    _local_cache = (now + 5.0, result)
-    return result
+    # The bounded tail is cheap to inspect; avoid serving stale cached data
+    # across rotation/truncation of the source file.
+    return read_timing_log()

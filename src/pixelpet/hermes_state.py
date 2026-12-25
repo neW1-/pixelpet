@@ -47,8 +47,30 @@ def latest_session(home: Path) -> tuple[float, str, str | None] | None:
         return None
 
 
+def session_evidence(home: Path, identifier: str) -> tuple[str | None, str | None] | None:
+    """Return provider/model as one pair from one uniquely identified session row."""
+    if not identifier:
+        return None
+    try:
+        path = home / "state.db"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            if "billing_provider" not in columns or "model" not in columns:
+                return None
+            match = "id = ? OR session_key = ?" if "session_key" in columns else "id = ?"
+            args = (identifier, identifier) if "session_key" in columns else (identifier,)
+            rows = db.execute(f"SELECT billing_provider, model FROM sessions WHERE ({match})", args).fetchall()
+            if len(rows) != 1:
+                return None
+            provider, model = rows[0]
+            return (provider.strip() if isinstance(provider, str) and provider.strip() else None,
+                    model.strip() if isinstance(model, str) and model.strip() else None)
+    except (sqlite3.Error, ValueError):
+        return None
+
+
 def session_provider(home: Path, identifier: str) -> str | None:
-    """Return billing provider only for the identified session; never use profile defaults."""
+    """Return billing provider only for one exact session row."""
     if not identifier:
         return None
     try:
@@ -59,10 +81,7 @@ def session_provider(home: Path, identifier: str) -> str | None:
                 return None
             match = "id = ? OR session_key = ?" if "session_key" in columns else "id = ?"
             args = (identifier, identifier) if "session_key" in columns else (identifier,)
-            rows = db.execute(
-                f"SELECT billing_provider FROM sessions WHERE ({match}) AND billing_provider IS NOT NULL "
-                "ORDER BY started_at DESC LIMIT 2", args
-            ).fetchall()
+            rows = db.execute(f"SELECT billing_provider FROM sessions WHERE ({match})", args).fetchall()
             if len(rows) != 1 or not isinstance(rows[0][0], str):
                 return None
             return rows[0][0].strip() or None
@@ -114,13 +133,16 @@ def kanban_work(home: Path, now: float) -> list[StatusSnapshot]:
                 pass
             role = canonical_hermes_role(role)
             profile = home if role == DEFAULT_ROLE else home / "profiles" / role
-            model = session_model(profile, session_id or "") or session_model(home, session_id or "") or override
-            provider = session_provider(profile, session_id or "") or session_provider(home, session_id or "")
+            evidence = session_evidence(profile, session_id or "") or session_evidence(home, session_id or "")
+            provider, observed_model = evidence or (None, None)
+            # Task overrides describe configured model, not actual metric evidence.
+            model = (observed_model or session_model(profile, session_id or "")
+                     or session_model(home, session_id or "") or override)
             name = hermes_profile_name(role)
             snapshots.append(StatusSnapshot(Status.WORKING, f"{name}: kanban", title=name,
                                             thread_id=session_id, activity=f"{name} kanban",
                                             updated_at_ms=int(now * 1000), backend="hermes", model=model,
-                                            provider=provider))
+                                            provider=provider, metric_model=observed_model))
     return snapshots
 
 
@@ -157,18 +179,29 @@ class HermesStateReader:
                 status = Status.NEEDS_INPUT if waiting else Status.WORKING
                 if waiting:
                     activity = "waiting"
-                model = unit.get("model")
+                live_model = unit.get("model")
+                live_provider = unit.get("billing_provider") or unit.get("provider")
+                metric_model = None
                 identifier = str(unit.get("session") or route)
                 profile_path = self.home if name == "Hermes" else self.home / "profiles" / name
-                provider = unit.get("billing_provider") or unit.get("provider")
-                if not model:
+                if live_model and live_provider:
+                    model, provider = str(live_model), str(live_provider)
+                    metric_model = str(live_model)
+                elif live_model or live_provider:
+                    # Partial live evidence cannot be completed from persisted/configured values.
+                    model, provider = (str(live_model) if live_model else None), None
+                else:
+                    evidence = session_evidence(profile_path, identifier) or session_evidence(home, identifier)
+                    provider, model = evidence or (None, None)
+                    metric_model = model
+                if model is None:
+                    # Display-only fallback; metric selection remains unknown without paired evidence.
                     model = session_model(profile_path, identifier) or session_model(home, identifier)
-                if not provider:
-                    provider = session_provider(profile_path, identifier) or session_provider(home, identifier)
                 active.append(StatusSnapshot(status, f"{name}: {activity}", title=name,
                                              activity=f"{name} {activity}", updated_at_ms=int(now * 1000),
                                              backend="hermes", model=str(model) if model else None,
-                                             provider=str(provider) if provider else None))
+                                             provider=str(provider) if provider else None,
+                                             metric_model=metric_model))
             if session and (last is None or session[0] > last[0]):
                 last = (*session, profile)
         # Prefer gateway telemetry for a profile that already has an identified live model.

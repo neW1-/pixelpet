@@ -83,13 +83,21 @@ def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
                 offset = 2 * max(0, index - 7)
                 draw_text_unclipped(ImageDraw.Draw(lane), message, -offset, 0, "#e8f4ff")
                 image.paste(lane, (17, 1))
-                draw_text_unclipped(draw, quota, 17 + max(0, (47 - measure_text(quota)) // 2), 10, "#bbcede")
+                metric_lane = Image.new("RGB", (47, 5))
+                metric_offset = 2 * max(0, index - 7)
+                draw_text_unclipped(ImageDraw.Draw(metric_lane), quota, -metric_offset, 0, "#bbcede")
+                image.paste(metric_lane, (17, 10))
             else:
                 image = sprite.copy()
                 draw = ImageDraw.Draw(image)
                 draw_status_badge(draw, snapshot.status, index, "hermes")
                 draw_limit_column(draw, limits)
                 draw_panel_message(draw, message, index)
+                if metric_label:
+                    metric_lane = Image.new("RGB", (32, 5))
+                    draw_text_unclipped(ImageDraw.Draw(metric_lane), metric_label,
+                                        -2 * max(0, index - 7), 0, "#bbcede")
+                    image.paste(metric_lane, (0, 27))
             frames.append(image)
         frames[0].save(output, save_all=True, append_images=frames[1:], duration=duration, loop=0)
     return RenderedGif(output, key, message, count * duration / 1000)

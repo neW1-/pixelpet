@@ -72,6 +72,7 @@ class PixelPetDaemon:
     stream_frame_index: int = 0
     limit_reader: StatusReader | None = None
     hermes_limit_reader: StatusReader | None = None
+    auto_go_limit_reader: StatusReader | None = None
     stock_slider: StockSlider = field(default_factory=StockSlider)
     slide_send_seconds: float = 0.0
 
@@ -154,6 +155,7 @@ class PixelPetDaemon:
         if reader_changed:
             self.limit_reader = None
             self.hermes_limit_reader = None
+            self.auto_go_limit_reader = None
             self.current_snapshot = None
             self.last_poll_at = None
         self.display = next_display
@@ -322,9 +324,9 @@ class PixelPetDaemon:
                         limits = self.hermes_limit_reader.current_status().rate_limits or RateLimits()
                         metric_label = f"CODEX H{_metric_percent(limits.short_shown)} W{_metric_percent(limits.weekly_shown)}"
                     elif metric == "go":
-                        if not isinstance(self.limit_reader, OpencodeGoRateLimitReader):
-                            self.limit_reader = OpencodeGoRateLimitReader()
-                        limits = self.limit_reader.current_status().rate_limits or RateLimits()
+                        if self.auto_go_limit_reader is None:
+                            self.auto_go_limit_reader = OpencodeGoRateLimitReader()
+                        limits = self.auto_go_limit_reader.current_status().rate_limits or RateLimits()
                         metric_label = f"GO H{_metric_percent(limits.short_shown)} W{_metric_percent(limits.weekly_shown)} USED"
                     elif metric == "local":
                         sample = read_local_tokens_per_second()
@@ -449,8 +451,9 @@ def state_reader_for_config(config: RuntimeConfig) -> StatusReader:
     if config.display_mode == "rate_limits" and config.theme in HERMES_THEMES:
         return HermesStateReader(config.hermes_home, min(config.done_timeout_seconds, 5))
     if config.display_mode == "rate_limits" and config.theme in LIVE_THEMES:
-        reader = build_state_reader(config.limits_backend, config)
-        if config.limits_backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
+        backend = "hermes_agent" if config.limits_backend == "auto" else config.limits_backend
+        reader = build_state_reader(backend, config)
+        if backend != "hermes_agent" and "hermes_agent" in config.assistant_backends:
             return CompositeStatusReader([(config.limits_backend, reader), ("hermes_agent", build_state_reader("hermes_agent", config))])
         return reader
     if config.display_mode == "rate_limits":
