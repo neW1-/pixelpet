@@ -17,7 +17,7 @@ from .status import Status
 from .wide_display import _percent
 
 # Bump when the artwork or layout changes so old cached frames are never reused.
-RENDERER_VERSION = "hermes-pet-v2"
+RENDERER_VERSION = "hermes-pet-v3"
 
 
 def hermes_sprite(role: str, status: Status, assets_dir: Path) -> Path:
@@ -47,7 +47,8 @@ def hermes_sprite(role: str, status: Status, assets_dir: Path) -> Path:
 
 
 def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
-                      limits: RateLimits, cache: Path, size: tuple[int, int]) -> RenderedGif:
+                      limits: RateLimits, cache: Path, size: tuple[int, int],
+                      *, metric_label: str | None = None) -> RenderedGif:
     model = snapshot.model or "MODEL --"
     label = STATUS_LABELS[snapshot.status]
     agent = role if snapshot.status == Status.IDLE else hermes_profile_name(snapshot.title or role)
@@ -58,8 +59,10 @@ def render_hermes_pet(source: Path, role: str, snapshot: StatusSnapshot,
         # Hermes activity includes the profile name, which is already in the lane.
         activity = snapshot.activity.removeprefix((snapshot.title or "") + " ")
         details.append(activity.upper())
+    if metric_label:
+        details.append(metric_label)
     message = normalize_message(" / ".join(details), snapshot.status, 100)
-    quota = f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
+    quota = metric_label or f"H{_percent(limits.short_shown)} W{_percent(limits.weekly_shown)}"
     content = (role, source.resolve(), source.stat().st_mtime_ns, message, quota, size)
     key = hashlib.sha256(f"{RENDERER_VERSION}|{content}".encode()).hexdigest()[:24]
     output = cache / f"{key}.gif"

@@ -47,6 +47,29 @@ def latest_session(home: Path) -> tuple[float, str, str | None] | None:
         return None
 
 
+def session_provider(home: Path, identifier: str) -> str | None:
+    """Return billing provider only for the identified session; never use profile defaults."""
+    if not identifier:
+        return None
+    try:
+        path = home / "state.db"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            if "billing_provider" not in columns:
+                return None
+            match = "id = ? OR session_key = ?" if "session_key" in columns else "id = ?"
+            args = (identifier, identifier) if "session_key" in columns else (identifier,)
+            rows = db.execute(
+                f"SELECT billing_provider FROM sessions WHERE ({match}) AND billing_provider IS NOT NULL "
+                "ORDER BY started_at DESC LIMIT 2", args
+            ).fetchall()
+            if len(rows) != 1 or not isinstance(rows[0][0], str):
+                return None
+            return rows[0][0].strip() or None
+    except (sqlite3.Error, ValueError):
+        return None
+
+
 def session_model(home: Path, identifier: str) -> str | None:
     if not identifier:
         return None
@@ -92,10 +115,12 @@ def kanban_work(home: Path, now: float) -> list[StatusSnapshot]:
             role = canonical_hermes_role(role)
             profile = home if role == DEFAULT_ROLE else home / "profiles" / role
             model = session_model(profile, session_id or "") or session_model(home, session_id or "") or override
+            provider = session_provider(profile, session_id or "") or session_provider(home, session_id or "")
             name = hermes_profile_name(role)
             snapshots.append(StatusSnapshot(Status.WORKING, f"{name}: kanban", title=name,
                                             thread_id=session_id, activity=f"{name} kanban",
-                                            updated_at_ms=int(now * 1000), backend="hermes", model=model))
+                                            updated_at_ms=int(now * 1000), backend="hermes", model=model,
+                                            provider=provider))
     return snapshots
 
 
@@ -133,13 +158,17 @@ class HermesStateReader:
                 if waiting:
                     activity = "waiting"
                 model = unit.get("model")
+                identifier = str(unit.get("session") or route)
+                profile_path = self.home if name == "Hermes" else self.home / "profiles" / name
+                provider = unit.get("billing_provider") or unit.get("provider")
                 if not model:
-                    identifier = str(unit.get("session") or route)
-                    profile_path = self.home if name == "Hermes" else self.home / "profiles" / name
                     model = session_model(profile_path, identifier) or session_model(home, identifier)
+                if not provider:
+                    provider = session_provider(profile_path, identifier) or session_provider(home, identifier)
                 active.append(StatusSnapshot(status, f"{name}: {activity}", title=name,
                                              activity=f"{name} {activity}", updated_at_ms=int(now * 1000),
-                                             backend="hermes", model=str(model) if model else None))
+                                             backend="hermes", model=str(model) if model else None,
+                                             provider=str(provider) if provider else None))
             if session and (last is None or session[0] > last[0]):
                 last = (*session, profile)
         # Prefer gateway telemetry for a profile that already has an identified live model.

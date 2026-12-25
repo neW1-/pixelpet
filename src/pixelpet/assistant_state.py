@@ -80,6 +80,7 @@ class StatusSnapshot:
     app_icon: bytes | None = None
     playback_progress: float | None = None
     model: str | None = None
+    provider: str | None = None
 
 
 class StatusReader(Protocol):

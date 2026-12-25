@@ -11,7 +11,7 @@ from typing import Any
 
 
 ASSISTANT_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "vscode_copilot", "claude_code", "hermes_agent")
-LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "claude_code", "hermes_agent")
+LIMITS_BACKENDS: tuple[str, ...] = ("codex_desktop", "opencode_cli", "claude_code", "hermes_agent", "auto")
 DISPLAY_MODES = ("pet", "rate_limits", "stocks")
 MAX_STOCKS = 20
 HERMES_THEMES = ("hermes", "hermes-orchestrator", "hermes-engineer", "hermes-researcher", "hermes-analyst", "hermes-reviewer", "hermes-writer", "hermes-bills")
@@ -447,6 +447,8 @@ def _assistant_backend(value: object) -> str:
 
 
 def _limits_backend(value: object) -> str:
+    if isinstance(value, str) and value.strip().lower() == "auto":
+        return "auto"
     backend = _assistant_backend(value)
     if backend not in LIMITS_BACKENDS:
         raise ConfigError(f"No rate limits for {backend!r}; expected one of: {', '.join(LIMITS_BACKENDS)}")

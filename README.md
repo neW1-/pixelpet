@@ -437,9 +437,8 @@ Select `pixel2 hermes` or `pixelwide hermes` to follow the active Hermes profile
 Fixed artwork choices include `hermes-orchestrator`, `hermes-engineer`,
 `hermes-researcher`, `hermes-analyst`, `hermes-reviewer`, `hermes-writer`
 and `hermes-bills`. Each uses HAL-style status and Hermes quota details.
-The active agent name, model and activity scroll past the quota indicators.
-Whichever Hermes theme is selected, the active agent's own artwork is shown, so
-switching agents never leaves the previous agent's picture on screen. When
-Hermes is idle, every theme shows the Nous girl with the quota reset countdowns.
-Concurrent agents rotate every 12 seconds and keep their artwork through the
-brief completion animation.
+The active agent name, model and activity scroll past the quota indicators. Switching agents never leaves the previous agent's picture on screen. When Hermes is idle, every theme shows the Nous girl with the quota reset countdowns. Concurrent agents rotate every 12 seconds and keep their artwork through the brief completion animation.
+
+### Automatic Hermes metrics
+
+For Hermes role themes, set `[limits] backend = "auto"` to select metrics from the active run's observed provider: Codex remaining quota, OpenCode Go used quota, or a passive local Gemma generation sample. Provider/model data that is missing or ambiguous displays as unknown. Local speed is labeled `LAST` because it is a completed historical sample; it is never attributed to the active task. Idle continues to show the configured cloud reset countdown. Any explicit manual backend remains available and replacing `auto` restores that selection.
