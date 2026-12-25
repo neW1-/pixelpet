@@ -1,10 +1,12 @@
 """Fail-closed provider selection and passive local llama.cpp timing telemetry."""
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 from .assistant_state import StatusSnapshot
@@ -13,13 +15,25 @@ LOCAL_TIMING_LOG = Path.home() / ".hermes/runtimes/gemma-64k/server-e4b.log"
 MAX_TAIL_BYTES = 256 * 1024
 MAX_LINES = 1000
 _TIMING = re.compile(
-    r"^(\d{1,2})\.(\d{2})\.(\d{3})\.(\d{3}) I slot print_timing: id \d+ \| task \d+ \|"
-    r"\s+eval time = ([0-9]+(?:\.[0-9]+)?) ms / ([0-9]+) tokens "
-    r"\(\s*([0-9]+(?:\.[0-9]+)?) ms per token, ([0-9]+(?:\.[0-9]+)?) tokens per second\)$"
+    r"^(\d{1,6})\.(\d{2})\.(\d{3})\.(\d{3}) I slot print_timing: id\s+\d+ \| task\s+\d+ \|"
+    r"\s*eval time =\s*([0-9]+(?:\.[0-9]+)?) ms /\s*([0-9]+) tokens "
+    r"\(\s*([0-9]+(?:\.[0-9]+)?) ms per token,\s*([0-9]+(?:\.[0-9]+)?) tokens per second\)$"
 )
-_TIMING_MARKER = "slot print_timing:"
-_last_source_fingerprint: dict[str, tuple[int, int, int]] = {}
-_pending_fresh_start: dict[str, tuple[int, int] | None] = {}
+_GENERATION_MARKER = re.compile(rb"slot print_timing:.*?\|\s*eval time\s*=")
+
+
+@dataclass(frozen=True)
+class _Source:
+    identity: tuple[int, int]
+    size: int
+    mtime_ns: int
+    anchor: bytes  # digest of the final bounded bytes, not log content
+    boundary: int = 0
+    boundary_complete: bool = True
+
+
+_sources: dict[str, _Source | None] = {}
+_ANCHOR_BYTES = 4096
 
 
 def metric_for_snapshot(snapshot: StatusSnapshot) -> str:
@@ -37,82 +51,97 @@ def metric_for_snapshot(snapshot: StatusSnapshot) -> str:
 
 def read_timing_log(path: Path = LOCAL_TIMING_LOG) -> tuple[float, str] | None:
     """Read only complete, strictly-whitelisted generation timing lines from a bounded tail."""
-    global _last_source_fingerprint
-    try:
-        before = os.stat(path, follow_symlinks=False)
-        key = str(path.absolute())
-        fingerprint = (before.st_ino, before.st_size, before.st_mtime_ns)
-        previous = _last_source_fingerprint.get(key)
-        fresh_start = _pending_fresh_start.get(key)
-        if previous is not None and (fingerprint[0] != previous[0] or fingerprint[1] < previous[1]):
-            _pending_fresh_start[key] = (fingerprint[0], fingerprint[1])
-            _last_source_fingerprint[key] = fingerprint
-            return None
-        if fresh_start is not None:
-            if fingerprint[0] != fresh_start[0] or fingerprint[1] <= fresh_start[1]:
-                return None
-        _last_source_fingerprint[key] = fingerprint
-    except OSError:
-        return None
+    key = str(path.absolute())
+    previous = _sources.get(key)
+    observed_before = key in _sources
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
+                _sources[key] = None
                 return None
-            length = min(info.st_size, MAX_TAIL_BYTES)
-            os.lseek(fd, info.st_size - length, os.SEEK_SET)
+            identity = (info.st_dev, info.st_ino)
+            # Detect replacement, shrink, same-size rewrite and truncate/regrow
+            # across polls. Compare a bounded digest at the prior EOF when a
+            # file grows, rather than trusting its size or event timestamp.
+            changed = observed_before and previous is None
+            if previous is not None:
+                changed = (identity != previous.identity or info.st_size < previous.size
+                           or (info.st_size == previous.size and info.st_mtime_ns != previous.mtime_ns))
+                if not changed and previous.size:
+                    n = min(previous.size, _ANCHOR_BYTES)
+                    old_tail = os.pread(fd, n, previous.size - n)
+                    changed = len(old_tail) != n or hashlib.sha256(old_tail).digest() != previous.anchor
+            length = min(info.st_size, MAX_TAIL_BYTES - _ANCHOR_BYTES)
+            tail_start = info.st_size - length
             data = bytearray()
+            os.lseek(fd, tail_start, os.SEEK_SET)
             while len(data) < length:
                 chunk = os.read(fd, min(65536, length - len(data)))
                 if not chunk:
+                    _sources[key] = None
                     return None
                 data.extend(chunk)
             after = os.fstat(fd)
             current = os.stat(path, follow_symlinks=False)
-            if (after.st_ino != info.st_ino or after.st_size < info.st_size
-                    or current.st_ino != info.st_ino or not stat.S_ISREG(current.st_mode)):
+            if (not stat.S_ISREG(current.st_mode)
+                    or (after.st_dev, after.st_ino) != identity
+                    or (current.st_dev, current.st_ino) != identity
+                    or after.st_size != info.st_size or after.st_mtime_ns != info.st_mtime_ns
+                    or current.st_size != info.st_size or current.st_mtime_ns != info.st_mtime_ns):
+                _sources[key] = None
                 return None
         finally:
             os.close(fd)
     except (OSError, ValueError):
+        _sources[key] = None
         return None
 
-    fresh_offset = fresh_start[1] if fresh_start is not None else None
-    if fresh_offset is not None:
-        tail_start = info.st_size - length
-        if fresh_offset < tail_start:
-            return None
-        data = data[fresh_offset - tail_start:]
-        _pending_fresh_start.pop(key, None)
-    lines = bytes(data).splitlines(keepends=True)
-    if len(lines) > MAX_LINES:
+    # Retain this boundary for the entire verified file generation. In
+    # particular, unrelated, malformed or partial appends cannot clear it and
+    # cause a subsequent poll to resurrect a pre-replacement record.
+    boundary = info.st_size if changed else (previous.boundary if previous else 0)
+    boundary_complete = (not info.st_size or data.endswith(b"\n")) if changed else (
+        previous.boundary_complete if previous else True)
+    _sources[key] = _Source(identity, info.st_size, info.st_mtime_ns,
+                            hashlib.sha256(data[-_ANCHOR_BYTES:]).digest(),
+                            boundary, boundary_complete)
+    if changed:
         return None
-    if length and info.st_size > length and lines:
-        lines = lines[1:]  # Ignore the potentially partial first record.
-    complete = [line[:-1] for line in lines if line.endswith(b"\n")]
+    scan_start = max(tail_start, boundary)
+    data = data[scan_start - tail_start:]
+    lines = bytes(data).splitlines(keepends=True)
+    if lines and ((scan_start == tail_start and tail_start > boundary)
+                  or (scan_start == boundary and not boundary_complete)):
+        lines = lines[1:]  # Ignore a potentially partial first record.
+    # Retain only the newest bounded complete records; ordinary llama.cpp logs
+    # include prompt, total, graph and speculative timing lines as well.
+    complete = [line[:-1] for line in lines[-MAX_LINES:] if line.endswith(b"\n")]
     latest: float | None = None
     for raw in complete:
+        if not _GENERATION_MARKER.search(raw):
+            continue
         try:
             line = raw.decode("ascii")
         except UnicodeDecodeError:
-            if _TIMING_MARKER.encode() in raw:
-                return None
+            latest = None
             continue
-        if _TIMING_MARKER not in line or "| prompt eval time" in line:
-            continue
-        match = _TIMING.fullmatch(line)
+        match = _TIMING.fullmatch(line) if len(line) <= 512 else None
         if match is None:
-            return None
+            latest = None
+            continue
         clock = tuple(map(int, match.groups()[:4]))
         duration, tokens, ms_per_token, rate = map(float, match.groups()[4:])
         if clock[1] > 59 or clock[2] > 999 or clock[3] > 999:
-            return None
+            latest = None
+            continue
         if (not all(math.isfinite(v) for v in (duration, tokens, ms_per_token, rate))
                 or not (0 < duration <= 86_400_000 and 0 < tokens <= 10_000_000
                         and 0 < ms_per_token <= 86_400_000 and 0 < rate <= 1_000_000)):
-            return None
+            latest = None
+            continue
         latest = rate
     return (latest, "age unknown") if latest is not None else None
 

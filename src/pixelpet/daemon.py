@@ -322,7 +322,7 @@ class PixelPetDaemon:
                         if self.hermes_limit_reader is None:
                             self.hermes_limit_reader = HermesRateLimitReader(self.config.hermes_home)
                         limits = self.hermes_limit_reader.current_status().rate_limits or RateLimits()
-                        metric_label = f"CODEX H{_metric_percent(limits.short_shown)} W{_metric_percent(limits.weekly_shown)}"
+                        metric_label = f"CODEX H{_metric_percent(limits.short_remaining)} W{_metric_percent(limits.weekly_remaining)} LEFT"
                     elif metric == "go":
                         if self.auto_go_limit_reader is None:
                             self.auto_go_limit_reader = OpencodeGoRateLimitReader()
